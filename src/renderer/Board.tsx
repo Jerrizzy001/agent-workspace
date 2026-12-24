@@ -81,7 +81,7 @@ export function Board({
       <header className="panel-bar">
         <p>
           {tasks.length
-            ? "Drag a task to move it, or open it to start an agent on it."
+            ? "Open a task to start an agent on it."
             : "Write down work for later, then start an agent on it."}
         </p>
         <button className="button" onClick={() => onNewTask()}>
@@ -153,13 +153,6 @@ export function Board({
                         offline={teamOffline}
                       />
                       <footer>
-                        <span>
-                          {live
-                            ? `${live} running`
-                            : count
-                              ? `${count} ${count === 1 ? "attempt" : "attempts"}`
-                              : ""}
-                        </span>
                         <select
                           aria-label={"Status for " + t.title}
                           value={t.status}
@@ -173,6 +166,13 @@ export function Board({
                             </option>
                           ))}
                         </select>
+                        <span>
+                          {live
+                            ? `${live} running`
+                            : count
+                              ? `${count} ${count === 1 ? "attempt" : "attempts"}`
+                              : ""}
+                        </span>
                       </footer>
                     </article>
                   );

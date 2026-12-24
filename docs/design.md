@@ -23,7 +23,7 @@ The interface answers one question first: which session needs you? The left side
 - **Touch targets are 44 px** on touch screens, and nothing scrolls sideways at 320 px.
 - **Reduced motion** turns off movement.
 
-Colours, type sizes, spacing and radii are tokens in `tokens.css`, once for dark and once for light. Use the semantic names (`--status-attention`, `--row-selected`), never raw values. Type is the system font.
+Colours, type sizes, spacing and radii are tokens in `tokens.css`, once for dark and once for light. Use the semantic names (`--status-attention`, `--row-selected`), never raw values. Type is Schibsted Grotesk, bundled in `src/renderer/fonts` under the SIL Open Font License, with the system font as the fallback. Code and terminals use the system monospace font.
 
 ## Keys
 

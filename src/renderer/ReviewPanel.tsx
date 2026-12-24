@@ -80,6 +80,14 @@ function gitProblem(reason: unknown) {
     return "Git isn't installed on this host. Files and terminals still work.";
   return "Git review is unavailable for this folder: " + text;
 }
+/** Git's file header repeats the name above; renames and modes are kept. */
+function withoutHeader(diff: string) {
+  const start = diff.search(/^@@/m);
+  if (start < 0 || /^(rename|copy|old mode) /m.test(diff.slice(0, start)))
+    return diff;
+  return diff.slice(start);
+}
+
 export function ReviewPanel({
   tab,
   project,
@@ -166,10 +174,8 @@ export function ReviewPanel({
       "git.diff",
       { ...scope, path, staged },
     );
-    return (
-      (typeof value === "string" ? value : value.diff) ||
-      "No differences in this selection."
-    );
+    const text = typeof value === "string" ? value : value.diff;
+    return text ? withoutHeader(text) : "No differences in this selection.";
   };
   const reading = useRef(0);
   /** `quiet` keeps what is shown until the new state is known. */
@@ -436,9 +442,7 @@ export function ReviewPanel({
   const isStaged = (f: GitStatus["files"][number]) =>
     f.index !== " " && f.index !== "?";
   const stagedCount = status.files.filter(isStaged).length;
-  const openChange = useRef(
-    async (_file: GitStatus["files"][number]) => {},
-  );
+  const openChange = useRef(async (_file: GitStatus["files"][number]) => {});
   openChange.current = async (file) => {
     const staged = ticking[file.path] ?? isStaged(file);
     // A tick made just before is still on its way to Git.
@@ -457,34 +461,175 @@ export function ReviewPanel({
       aria-label="Files and changes"
     >
       <div className="review-list">
-      {tab === "changes" ? (
-        <>
-          {status.files.length ? (
-            <div className="include-all">
-              <label>
-              <input
-                type="checkbox"
-                aria-label="Include every change"
-                checked={stagedCount === status.files.length}
-                ref={(box) => {
-                  if (box)
-                    box.indeterminate =
-                      stagedCount > 0 && stagedCount < status.files.length;
+        {tab === "changes" ? (
+          <>
+            {status.files.length ? (
+              <div className="include-all">
+                <label>
+                  <input
+                    type="checkbox"
+                    aria-label="Include every change"
+                    checked={stagedCount === status.files.length}
+                    ref={(box) => {
+                      if (box)
+                        box.indeterminate =
+                          stagedCount > 0 && stagedCount < status.files.length;
+                    }}
+                    onChange={(event) =>
+                      void stage(
+                        status.files
+                          .filter((f) => isStaged(f) !== event.target.checked)
+                          .map((f) => f.path),
+                        !event.target.checked,
+                      )
+                    }
+                  />
+                  {status.files.length}{" "}
+                  {status.files.length === 1 ? "file changed" : "files changed"}
+                </label>
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => void refresh()}
+                  aria-label="Refresh files and git"
+                  title="Read again from disk"
+                >
+                  <RefreshCw size={14} />
+                </button>
+              </div>
+            ) : null}
+            <div className="file-list">
+              {(loading && !status.files.length) || loadError ? (
+                <div className="quiet-empty">
+                  {loading ? "Reading working tree…" : loadError}
+                </div>
+              ) : status.files.length === 0 ? (
+                <div className="quiet-empty">
+                  <p>Nothing has changed since the last commit.</p>
+                </div>
+              ) : (
+                status.files.map((file) => {
+                  const staged = isStaged(file);
+                  const ticked = ticking[file.path] ?? staged;
+                  const code = staged ? file.index : file.working;
+                  return (
+                    <div
+                      className={
+                        "file-row" +
+                        (shownPath === file.path ? " selected" : "")
+                      }
+                      key={file.path}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Include ${file.path}`}
+                        title={
+                          ticked ? "Leave out of the commit" : "Commit this"
+                        }
+                        checked={ticked}
+                        onChange={() => void stage([file.path], ticked)}
+                      />
+                      <button
+                        title={file.path}
+                        aria-label={`${file.path}, ${gitWords[code] ?? "changed"}`}
+                        onClick={() => void openChange.current(file)}
+                      >
+                        <span className="file-name">
+                          {file.path.split("/").pop()}
+                          <small>
+                            {file.path.split("/").slice(0, -1).join("/")}
+                          </small>
+                        </span>
+                        <span className="git-code">{gitWords[code]}</span>
+                      </button>
+                      {staged && file.working !== " " ? (
+                        <button
+                          className="button ghost small"
+                          title="It changed again after you included it. View what is not included."
+                          aria-label={`View later changes to ${file.path}`}
+                          onClick={() => void showDiff(file.path, false)}
+                        >
+                          Edited since
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="commit-box">
+              <textarea
+                aria-label="Commit message"
+                value={message}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                  if (!e.target.value.trim()) {
+                    setDraftSource(null);
+                    setDraftStale(false);
+                  }
                 }}
-                onChange={(event) =>
-                  void stage(
-                    status.files
-                      .filter((f) => isStaged(f) !== event.target.checked)
-                      .map((f) => f.path),
-                    !event.target.checked,
-                  )
-                }
+                placeholder="Describe these changes…"
               />
-              {status.files.length}{" "}
-              {status.files.length === 1 ? "file changed" : "files changed"}
-              </label>
+              {draftSource ? (
+                <p
+                  className={"assist-draft-note" + (draftStale ? " stale" : "")}
+                  role="status"
+                >
+                  {draftStale
+                    ? "The staged changes are different from when this draft was made. Review it, or suggest again."
+                    : "AI draft from the staged changes. Edit it before committing."}
+                </p>
+              ) : null}
+              {assistAvailable() ? (
+                <button
+                  className="button ghost small assist-suggest"
+                  disabled={!stagedCount}
+                  title="Preview the staged diff, then generate an editable draft"
+                  onClick={() => void suggestMessage()}
+                >
+                  <Sparkles size={13} />
+                  Suggest message
+                </button>
+              ) : null}
               <button
-                type="button"
+                className="button primary full"
+                disabled={!message.trim() || !stagedCount}
+                title={
+                  !stagedCount
+                    ? "Tick the files to commit first"
+                    : !message.trim()
+                      ? "Write a message first"
+                      : undefined
+                }
+                onClick={() => void commit()}
+              >
+                <GitCommitHorizontal size={14} />
+                {stagedCount
+                  ? `Commit ${stagedCount} ${stagedCount === 1 ? "file" : "files"}`
+                  : "Commit"}
+              </button>
+            </div>
+          </>
+        ) : null}
+        {tab === "files" ? (
+          <>
+            <div className="directory-line">
+              <button
+                className="icon-button"
+                aria-label="Up one folder"
+                onClick={() => {
+                  if (canDiscard())
+                    setDirectory(directory.split("/").slice(0, -1).join("/"));
+                }}
+                disabled={!directory}
+              >
+                <ArrowUp size={15} />
+              </button>
+              <span title={directory || "/"}>
+                {project.name}
+                {directory ? "/" + directory : ""}
+              </span>
+              <button
                 className="icon-button"
                 onClick={() => void refresh()}
                 aria-label="Refresh files and git"
@@ -493,323 +638,187 @@ export function ReviewPanel({
                 <RefreshCw size={14} />
               </button>
             </div>
-          ) : null}
-          <div className="file-list">
-            {(loading && !status.files.length) || loadError ? (
-              <div className="quiet-empty">
-                {loading ? "Reading working tree…" : loadError}
+            {onLaunchDirectory &&
+            !worktreePath &&
+            directory !== launchDirectory ? (
+              <div className="files-hint files-launch">
+                <span>
+                  New sessions open in {launchDirectory || project.name}.
+                </span>
+                <button
+                  className="button small"
+                  onClick={() => onLaunchDirectory(directory)}
+                >
+                  Open them here
+                </button>
               </div>
-            ) : status.files.length === 0 ? (
-              <div className="quiet-empty">
-                <p>Nothing has changed since the last commit.</p>
-              </div>
-            ) : (
-              status.files.map((file) => {
-                const staged = isStaged(file);
-                const ticked = ticking[file.path] ?? staged;
-                const code = staged ? file.index : file.working;
-                return (
-                  <div
-                    className={
-                      "file-row" + (shownPath === file.path ? " selected" : "")
-                    }
-                    key={file.path}
-                  >
-                    <input
-                      type="checkbox"
-                      aria-label={`Include ${file.path}`}
-                      title={ticked ? "Leave out of the commit" : "Commit this"}
-                      checked={ticked}
-                      onChange={() => void stage([file.path], ticked)}
-                    />
-                    <button
-                      title={file.path}
-                      aria-label={`${file.path}, ${gitWords[code] ?? "changed"}`}
-                      onClick={() => void openChange.current(file)}
-                    >
-                      <span className="file-name">
-                        {file.path.split("/").pop()}
-                        <small>
-                          {file.path.split("/").slice(0, -1).join("/")}
-                        </small>
-                      </span>
-                      <span className="git-code">{gitWords[code]}</span>
-                    </button>
-                    {staged && file.working !== " " ? (
-                      <button
-                        className="button ghost small"
-                        title="It changed again after you included it. View what is not included."
-                        aria-label={`View later changes to ${file.path}`}
-                        onClick={() => void showDiff(file.path, false)}
-                      >
-                        Edited since
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })
-            )}
-          </div>
-          <div className="commit-box">
-            <textarea
-              aria-label="Commit message"
-              value={message}
-              onChange={(e) => {
-                setMessage(e.target.value);
-                if (!e.target.value.trim()) {
-                  setDraftSource(null);
-                  setDraftStale(false);
-                }
-              }}
-              placeholder="Describe these changes…"
-            />
-            {draftSource ? (
-              <p
-                className={"assist-draft-note" + (draftStale ? " stale" : "")}
-                role="status"
-              >
-                {draftStale
-                  ? "The staged changes are different from when this draft was made. Review it, or suggest again."
-                  : "AI draft from the staged changes. Edit it before committing."}
-              </p>
             ) : null}
-            {assistAvailable() ? (
-              <button
-                className="button ghost small assist-suggest"
-                disabled={!stagedCount}
-                title="Preview the staged diff, then generate an editable draft"
-                onClick={() => void suggestMessage()}
-              >
-                <Sparkles size={13} />
-                Suggest message
-              </button>
-            ) : null}
-            <button
-              className="button primary full"
-              disabled={!message.trim() || !stagedCount}
-              title={
-                !stagedCount
-                  ? "Tick the files to commit first"
-                  : !message.trim()
-                    ? "Write a message first"
-                    : undefined
-              }
-              onClick={() => void commit()}
-            >
-              <GitCommitHorizontal size={14} />
-              {stagedCount
-                ? `Commit ${stagedCount} ${stagedCount === 1 ? "file" : "files"}`
-                : "Commit"}
-            </button>
-          </div>
-        </>
-      ) : null}
-      {tab === "files" ? (
-        <>
-          <div className="directory-line">
-            <button
-              className="icon-button"
-              aria-label="Up one folder"
-              onClick={() => {
-                if (canDiscard())
-                  setDirectory(directory.split("/").slice(0, -1).join("/"));
-              }}
-              disabled={!directory}
-            >
-              <ArrowUp size={15} />
-            </button>
-            <span title={directory || "/"}>
-              {project.name}
-              {directory ? "/" + directory : ""}
-            </span>
-            <button
-              className="icon-button"
-              onClick={() => void refresh()}
-              aria-label="Refresh files and git"
-              title="Read again from disk"
-            >
-              <RefreshCw size={14} />
-            </button>
-          </div>
-          {onLaunchDirectory &&
-          !worktreePath &&
-          directory !== launchDirectory ? (
-            <div className="files-hint files-launch">
-              <span>
-                New sessions open in {launchDirectory || project.name}.
-              </span>
-              <button
-                className="button small"
-                onClick={() => onLaunchDirectory(directory)}
-              >
-                Open them here
-              </button>
+            <div className="file-list">
+              {!loading && !files.length ? (
+                <div className="quiet-empty">This folder is empty.</div>
+              ) : null}
+              {files.map((file) => (
+                <button
+                  className={
+                    "tree-entry" +
+                    (selected?.path === file.path ? " selected" : "")
+                  }
+                  key={file.path}
+                  onClick={() => void open(file)}
+                >
+                  {file.type === "directory" ? (
+                    <Folder size={14} />
+                  ) : (
+                    <File size={14} />
+                  )}
+                  <span>{file.name}</span>
+                </button>
+              ))}
+              {files.length >= 2000 ? (
+                <p className="files-hint">
+                  Only the first 2,000 items are shown. Use a Shell here to see
+                  the rest.
+                </p>
+              ) : null}
             </div>
-          ) : null}
-          <div className="file-list">
-            {!loading && !files.length ? (
-              <div className="quiet-empty">This folder is empty.</div>
-            ) : null}
-            {files.map((file) => (
-              <button
-                className={
-                  "tree-entry" + (selected?.path === file.path ? " selected" : "")
-                }
-                key={file.path}
-                onClick={() => void open(file)}
-              >
-                {file.type === "directory" ? (
-                  <Folder size={14} />
-                ) : (
-                  <File size={14} />
-                )}
-                <span>{file.name}</span>
-              </button>
-            ))}
-            {files.length >= 2000 ? (
-              <p className="files-hint">
-                Only the first 2,000 items are shown. Use a Shell here to see
-                the rest.
-              </p>
-            ) : null}
-          </div>
-        </>
-      ) : null}
-      {tab === "worktrees" ? (
-        <>
-          <p className="files-hint">
-            A worktree is a separate copy of this repository on its own branch,
-            so agents can work side by side without touching your main folder.
-          </p>
-          <div className="worktree-list">
-            {worktrees.map((tree) => (
-              <div className="worktree-card" key={tree.path}>
-                <strong>{tree.branch || "Detached HEAD"}</strong>
-                <span>{tree.path}</span>
-                <code>{tree.head.slice(0, 8)}</code>
-                {window.workspace.profiles &&
-                !project.hostId &&
-                tree.path !== project.path ? (
-                  <button
-                    className="button ghost small"
-                    disabled={!!removingTree}
-                    onClick={async () => {
-                      if (
-                        selected &&
-                        content !== selected.content &&
-                        worktreePath === tree.path
-                      ) {
-                        report(
-                          new Error(
-                            "Save or discard the open file before removing its worktree",
-                          ),
-                        );
-                        return;
-                      }
-                      if (
-                        !confirm(
-                          `Remove the clean worktree at ${tree.path}? Its branch is kept. Dirty files and running sessions prevent removal.`,
-                        )
-                      )
-                        return;
-                      setRemovingTree(tree.path);
-                      try {
-                        await window.workspace.invoke("worktree.remove", {
-                          projectId: project.id,
-                          path: tree.path,
-                        });
-                        if (worktreePath === tree.path)
-                          onOpenWorktree?.({
-                            path: project.path,
-                            branch: "",
-                            head: "",
-                          });
-                        await refresh();
-                      } catch (error) {
-                        report(error);
-                      } finally {
-                        setRemovingTree("");
-                      }
-                    }}
-                  >
-                    {removingTree === tree.path
-                      ? "Removing…"
-                      : "Remove worktree…"}
-                  </button>
-                ) : null}
-                {onOpenWorktree ? (
-                  <div className="worktree-actions">
+          </>
+        ) : null}
+        {tab === "worktrees" ? (
+          <>
+            <p className="files-hint">
+              A worktree is a separate copy of this repository on its own
+              branch, so agents can work side by side without touching your main
+              folder.
+            </p>
+            <div className="worktree-list">
+              {worktrees.map((tree) => (
+                <div className="worktree-card" key={tree.path}>
+                  <strong>{tree.branch || "Detached HEAD"}</strong>
+                  <span>{tree.path}</span>
+                  <code>{tree.head.slice(0, 8)}</code>
+                  {window.workspace.profiles &&
+                  !project.hostId &&
+                  tree.path !== project.path ? (
                     <button
-                      className="button small"
-                      onClick={() => onOpenWorktree(tree)}
+                      className="button ghost small"
+                      disabled={!!removingTree}
+                      onClick={async () => {
+                        if (
+                          selected &&
+                          content !== selected.content &&
+                          worktreePath === tree.path
+                        ) {
+                          report(
+                            new Error(
+                              "Save or discard the open file before removing its worktree",
+                            ),
+                          );
+                          return;
+                        }
+                        if (
+                          !confirm(
+                            `Remove the clean worktree at ${tree.path}? Its branch is kept. Dirty files and running sessions prevent removal.`,
+                          )
+                        )
+                          return;
+                        setRemovingTree(tree.path);
+                        try {
+                          await window.workspace.invoke("worktree.remove", {
+                            projectId: project.id,
+                            path: tree.path,
+                          });
+                          if (worktreePath === tree.path)
+                            onOpenWorktree?.({
+                              path: project.path,
+                              branch: "",
+                              head: "",
+                            });
+                          await refresh();
+                        } catch (error) {
+                          report(error);
+                        } finally {
+                          setRemovingTree("");
+                        }
+                      }}
                     >
-                      Open files here
+                      {removingTree === tree.path
+                        ? "Removing…"
+                        : "Remove worktree…"}
                     </button>
-                    {(["claude", "codex", "shell"] as const).map((p) => (
+                  ) : null}
+                  {onOpenWorktree ? (
+                    <div className="worktree-actions">
                       <button
                         className="button small"
-                        key={p}
-                        onClick={() => onOpenWorktree(tree, p)}
+                        onClick={() => onOpenWorktree(tree)}
                       >
-                        Open{" "}
-                        {p === "claude"
-                          ? "Claude"
-                          : p === "codex"
-                            ? "Codex"
-                            : "Shell"}{" "}
-                        here
+                        Open files here
                       </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-          <form
-            className="commit-box"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void window.workspace
-                .invoke("worktree.create", {
-                  projectId: project.id,
-                  branch,
-                  ...(treeLocation.trim() ? { path: treeLocation.trim() } : {}),
-                })
-                .then(() => {
-                  setBranch("");
-                  setTreeLocation("");
-                  return refresh();
-                })
-                .catch(report);
-            }}
-          >
-            <label>
-              New worktree branch
-              <input
-                value={branch}
-                onChange={(e) => setBranch(e.target.value)}
-                placeholder="feature/my-change"
-                required
-              />
-            </label>
-            {window.workspace.profiles && !project.hostId ? (
+                      {(["claude", "codex", "shell"] as const).map((p) => (
+                        <button
+                          className="button small"
+                          key={p}
+                          onClick={() => onOpenWorktree(tree, p)}
+                        >
+                          {p === "claude"
+                            ? "Start Claude"
+                            : p === "codex"
+                              ? "Start Codex"
+                              : "Open a shell"}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+            <form
+              className="commit-box"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void window.workspace
+                  .invoke("worktree.create", {
+                    projectId: project.id,
+                    branch,
+                    ...(treeLocation.trim()
+                      ? { path: treeLocation.trim() }
+                      : {}),
+                  })
+                  .then(() => {
+                    setBranch("");
+                    setTreeLocation("");
+                    return refresh();
+                  })
+                  .catch(report);
+              }}
+            >
               <label>
-                Worktree location (optional)
+                New worktree branch
                 <input
-                  value={treeLocation}
-                  onChange={(event) => setTreeLocation(event.target.value)}
-                  placeholder={`${project.path}-worktree`}
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                  placeholder="feature/my-change"
+                  required
                 />
-                <span className="hint">
-                  Use an absolute path beside your project, or leave blank for
-                  app storage.
-                </span>
               </label>
-            ) : null}
-            <button className="button primary">Create worktree</button>
-          </form>
-        </>
-      ) : null}
+              {window.workspace.profiles && !project.hostId ? (
+                <label>
+                  Worktree location (optional)
+                  <input
+                    value={treeLocation}
+                    onChange={(event) => setTreeLocation(event.target.value)}
+                    placeholder={`${project.path}-worktree`}
+                  />
+                  <span className="hint">
+                    Use an absolute path beside your project, or leave blank for
+                    app storage.
+                  </span>
+                </label>
+              ) : null}
+              <button className="button primary">Create worktree</button>
+            </form>
+          </>
+        ) : null}
       </div>
       {suggesting ? (
         <AssistCommitDialog
@@ -844,7 +853,9 @@ export function ReviewPanel({
                 </span>
               ) : null}
               {!selected ? (
-                <small>{diffOf.staged ? "In the commit" : "Not in the commit"}</small>
+                <small>
+                  {diffOf.staged ? "In the commit" : "Not in the commit"}
+                </small>
               ) : null}
               {selected ? (
                 <small role="status">

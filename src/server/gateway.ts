@@ -462,6 +462,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         ".png": "image/png",
         ".ico": "image/x-icon",
         ".woff2": "font/woff2",
+        ".ttf": "font/ttf",
         ".webmanifest": "application/manifest+json",
       };
       res.setHeader(

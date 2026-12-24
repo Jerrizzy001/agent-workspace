@@ -86,7 +86,17 @@ textarea {
   resize: vertical;
 }
 select {
-  padding: 4px 8px;
+  appearance: none;
+  padding: 4px 28px 4px 10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23758889' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 14px;
+  text-overflow: ellipsis;
+}
+[dir="rtl"] select {
+  padding: 4px 10px 4px 28px;
+  background-position: left 8px center;
 }
 input::placeholder,
 textarea::placeholder {
@@ -256,7 +266,8 @@ kbd {
   height: 7px;
   border-radius: 50%;
   background: var(--needs);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-attention) 18%, transparent);
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--status-attention) 18%, transparent);
 }
 .tiny-dot {
   display: inline-block;
@@ -321,7 +332,11 @@ kbd {
   background: var(--done);
 }
 .tone-idle .status-light {
-  background: color-mix(in srgb, var(--status-running) 55%, var(--text-tertiary));
+  background: color-mix(
+    in srgb,
+    var(--status-running) 55%,
+    var(--text-tertiary)
+  );
 }
 .tone-unknown .status-light {
   background: var(--danger);
@@ -889,7 +904,8 @@ kbd {
   font-size: var(--text-small);
   color: var(--danger-text);
   background: var(--danger-soft);
-  border-bottom: 1px solid color-mix(in srgb, var(--status-danger) 30%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--status-danger) 30%, transparent);
 }
 .terminal-paste {
   display: flex;
@@ -940,7 +956,7 @@ kbd {
   min-width: 0;
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(190px, 1fr);
+  grid-auto-columns: minmax(160px, 1fr);
   gap: 12px;
   padding: 4px 22px 18px;
   overflow-x: auto;
@@ -977,7 +993,7 @@ kbd {
   background: var(--accent);
 }
 .status-dot.in_progress {
-  background: var(--needs);
+  background: var(--working);
 }
 .status-dot.review {
   background: var(--branch-accent);
@@ -991,7 +1007,8 @@ kbd {
     var(--shadow-border);
 }
 .card-title {
-  text-align: left;
+  padding-inline-end: 14px;
+  text-align: start;
   font-weight: 600;
 }
 @media (hover: hover) {
@@ -1015,10 +1032,20 @@ kbd {
   font-size: var(--text-small);
   color: var(--text-3);
 }
+/* Quiet until used: the column already says where the task is. */
 .board-card select {
+  max-width: 130px;
+  margin-inline-start: -7px;
+  border-color: transparent;
+  background-color: transparent;
   font-size: var(--text-small);
-  padding: 3px 6px;
-  max-width: 110px;
+  padding-block: 3px;
+  padding-inline: 6px 24px;
+}
+@media (hover: hover) {
+  .board-card select:hover {
+    background-color: var(--control-bg);
+  }
 }
 .board-add {
   display: flex;

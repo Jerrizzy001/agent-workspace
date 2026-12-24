@@ -500,7 +500,7 @@ try {
     .locator(".worktree-card")
     .filter({ hasText: "ux/isolated" });
   await treeCard
-    .getByRole("button", { name: "Open Shell here", exact: true })
+    .getByRole("button", { name: "Open a shell", exact: true })
     .click();
   await poll(
     async () => (await snapshot()).sessions.length === 3,

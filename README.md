@@ -81,6 +81,8 @@ The local fixture runners use disposable repositories and isolated app data. `np
 
 `npm run verify:dictation` drives dictation with a WAV synthesised by `espeak-ng` or macOS `say`. On macOS it feeds an in-memory microphone stream after the real permission check, because the packaged audio-service sandbox refuses Chromium's file input; the sandbox remains enabled. Set `WORKSPACE_VERIFY_DICTATION_CAPTURE=native` to use Chromium's file device. By default the test installs the real tiny.en model through the settings dialog. Set `WORKSPACE_TEST_DICTATION_ARCHIVE` to a local copy of the release asset to skip the network (the pinned checksum still applies), or set `WORKSPACE_VERIFY_DICTATION_FIXTURE=1` to use a fixture transcriber. `WORKSPACE_TEST_REAL_DICTATION=1 npm test` adds an opt-in test that installs tiny.en and transcribes a synthesised clip.
 
+The interface font is Schibsted Grotesk (SIL Open Font License 1.1); its licence ships with the app as `SchibstedGrotesk-OFL.txt`.
+
 Dictation uses these third-party components:
 
 - `sherpa-onnx-node` 2.0.1 and its per-platform `sherpa-onnx-<os>-<arch>` packages (Apache-2.0). These are prebuilt N-API addons that include ONNX Runtime (MIT).

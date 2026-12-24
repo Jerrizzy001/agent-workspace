@@ -1087,9 +1087,8 @@
 .task-sheet {
   width: 340px;
   flex-shrink: 0;
-  border-left: 1px solid var(--line);
-  background: var(--bg-side);
-  padding: 16px;
+  border-inline-start: 1px solid var(--line);
+  padding: var(--space-1) var(--space-5) var(--space-5);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1460,7 +1459,8 @@
   }
   .board {
     grid-auto-columns: minmax(250px, 82vw);
-    padding: 4px var(--space-4) 14px;
+    padding: 4px var(--space-3) 14px;
+    scroll-padding-inline: var(--space-3);
     scroll-snap-type: x mandatory;
   }
   .board-column {
@@ -1472,7 +1472,9 @@
     inset: auto 0 0;
     width: auto;
     max-height: 76dvh;
-    border-left: 0;
+    padding-top: var(--space-4);
+    border-inline-start: 0;
+    background: var(--bg-surface);
     border-radius: 14px 14px 0 0;
     box-shadow: var(--shadow-overlay);
     padding-bottom: max(var(--space-5), env(safe-area-inset-bottom));
@@ -1557,5 +1559,12 @@
   .file-row input {
     width: 22px;
     height: 22px;
+  }
+}
+
+/* Dragging needs a pointer; on touch the status menu moves the task. */
+@media (pointer: coarse) {
+  .board-drag-handle {
+    display: none;
   }
 }
