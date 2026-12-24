@@ -35,6 +35,11 @@ if (args[0] === "auth" && args[1] === "status") {
   process.exit(0);
 }
 
+if (args[0] === "--version") {
+  console.log("Claude Code fixture");
+  process.exit(0);
+}
+
 if (args[0] === "--help") {
   process.stdout.write(
     [

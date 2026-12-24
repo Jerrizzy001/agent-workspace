@@ -104,7 +104,7 @@ Done on Linux, all four slices; details and exact results in `docs/release-evide
 - Never tried against a real remote machine, macOS (as desktop or host), Windows OpenSSH, ProxyJump hosts or non-root users. Only a fixture `claude` ran on the host.
 - Not built: image attachments over SSH (pasting into an SSH session is refused with a message; the roadmap's bounded attachment frame is future work), browser sharing of SSH folders (off by design), app-managed known_hosts enrollment (the owner trusts keys with their own `ssh`).
 - The helper must be installed by the owner from the server archive (`~/agent-workspace-server` by default, then `npm ci`); there is no auto-provisioning or helper update. A protocol bump needs a matching helper on every host.
-- Reconnect is automatic after an unexpected loss (1, 2, 4, 8, 15 s); a host the owner left connected reconnects at app start. In-flight requests are reported as unknown and never resent.
+- Reconnect is automatic after an unexpected loss (1, 2, 4, 8, 15, 30, then every 60 s until the owner disconnects, and at once when the computer wakes); a host the owner left connected reconnects at app start and keeps trying. In-flight requests are reported as unknown and never resent.
 
 ## Claude profiles, branches and transcript links (roadmap §3): state
 

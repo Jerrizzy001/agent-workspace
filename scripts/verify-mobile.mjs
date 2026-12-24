@@ -873,7 +873,7 @@ try {
     .click();
   await page
     .locator(".editor-overlay")
-    .getByText("Selected diff", { exact: true })
+    .getByText("hello.txt", { exact: true })
     .waitFor();
   await page.waitForFunction(() =>
     document

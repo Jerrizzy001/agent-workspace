@@ -86,8 +86,8 @@ try {
   const target = page.locator(".board-column").filter({
     has: page.locator("header strong").filter({ hasText: "In review" }),
   });
-  await page
-    .getByRole("button", { name: "Drag task Verified workflow", exact: true })
+  await card
+    .locator(".board-drag-handle")
     .dragTo(target, { targetPosition: { x: 50, y: 65 } });
   await waitFor(
     () =>
@@ -281,20 +281,21 @@ try {
   await page
     .getByRole("button", { name: "Start attempt", exact: true })
     .click();
+  // Nothing started: the reason is in the form, which opens again.
+  await page.locator(".form-error").waitFor();
   await page
-    .getByRole("button", { name: "Check same launch", exact: true })
+    .getByRole("button", { name: "Start attempt", exact: true })
     .waitFor();
   assert.equal((await snapshot()).attempts.length, 1);
   await rename(tree.path + "-unavailable", tree.path);
   await page
-    .getByRole("button", { name: "Check same launch", exact: true })
+    .getByRole("button", { name: "Start attempt", exact: true })
     .click();
   await page
     .getByRole("dialog", { name: "Start an attempt" })
     .waitFor({ state: "detached" });
-  await page.getByLabel("Dismiss error").click();
   checks.push(
-    "failed launch retries same immutable request after directory recovery; no duplicate attempt",
+    "failed launch explains itself and can be retried after directory recovery; no duplicate attempt",
   );
   await page.locator(".terminal-connection").waitFor({ state: "detached" });
   let state = await snapshot();

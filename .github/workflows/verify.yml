@@ -1,0 +1,58 @@
+name: Verify
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Source, tests and desktop app
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install tmux and dependencies
+        run: |
+          command -v tmux || brew install tmux
+          echo "WORKSPACE_TMUX=$(command -v tmux)" >> "$GITHUB_ENV"
+          npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm run verify:daily-use
+      - run: npm run verify:workflows
+      - run: npm run verify:accounts
+
+  linux:
+    name: Server and phone browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install tmux, server build and browser
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          npm ci --ignore-scripts
+          npm run rebuild:server
+          npx playwright install --with-deps chromium
+          echo "WORKSPACE_TMUX=$(command -v tmux)" >> "$GITHUB_ENV"
+          echo "WORKSPACE_BROWSER=$(node --input-type=module -e 'import { chromium } from "playwright"; console.log(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - run: npm run build:server
+      - run: npm run verify:mobile

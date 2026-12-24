@@ -44,6 +44,7 @@
     "start:team": "node dist/team/server.mjs",
     "verify:team": "node scripts/verify-team.mjs",
     "verify:ux": "node scripts/verify-ux-repairs.mjs",
+    "verify:daily-use": "node scripts/verify-daily-use.mjs",
     "verify:context-menu": "node scripts/verify-context-menu.mjs"
   },
   "dependencies": {

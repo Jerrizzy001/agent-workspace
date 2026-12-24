@@ -495,10 +495,10 @@ try {
 
   await page.getByRole("button", { name: /Search and commands/ }).click();
   await page
-    .getByRole("textbox", { name: "Search folders, sessions and commands" })
+    .getByRole("combobox", { name: "Search folders, sessions and commands" })
     .fill("connect");
   await page
-    .getByRole("button", { name: /Connect agents · share context/ })
+    .getByRole("option", { name: /Connect agents · share context/ })
     .waitFor();
   await capture("08-command-search");
   await page.keyboard.press("Escape");
