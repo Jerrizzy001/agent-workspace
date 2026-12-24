@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { cleanupFixture } from "./fixture-cleanup.mjs";
+import { folderTab, openSession, showInbox, tab } from "./ui.mjs";
 
 const fixture = await mkdtemp(path.join(tmpdir(), "aw-mobile-"));
 const repo = path.join(fixture, "phone-project");
@@ -126,10 +127,8 @@ try {
   await page.getByLabel("Pairing code", { exact: true }).fill(secret);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByText("Connected to workspace", { exact: true }).waitFor();
-  await page
-    .locator(".topbar-title h1")
-    .filter({ hasText: "phone-project" })
-    .waitFor();
+  // A phone opens on the inbox; the page is one tap away.
+  await page.locator(".folder-row").filter({ hasText: "phone-project" }).waitFor();
   assert.equal(
     await page.evaluate(() =>
       Object.keys(localStorage).some((key) =>
@@ -144,11 +143,7 @@ try {
   );
 
   // Planning is optional; check the phone modal fits, then launch with one tap.
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Board", exact: true })
-    .click();
-  // The board opens on live sessions; tasks are its second mode.
+  await folderTab(page, "Tasks");
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await page.getByRole("button", { name: "New task", exact: true }).click();
   await page
@@ -175,19 +170,15 @@ try {
     .getByRole("button", { name: "Create task", exact: true })
     .click();
   await page.getByRole("button", { name: "Close task details" }).click();
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Terminal", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Launch options" }).click();
+  await tab(page, "Start");
+  await page.getByRole("button", { name: /^Model( and profile)?$/ }).click();
   assert.equal(await page.getByLabel("Claude model").inputValue(), "");
   assert.equal(await page.getByLabel("Codex model").inputValue(), "");
   const options = await page
-    .getByRole("dialog", { name: "Launch options" })
+    .getByRole("group", { name: /^Model( and profile)?$/ })
     .boundingBox();
   assert.ok(options.x >= 0 && options.x + options.width <= 390);
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Open Shell here" }).click();
+  await page.getByRole("button", { name: "Open a shell" }).click();
   await page.getByRole("button", { name: "Focus terminal keyboard" }).waitFor();
   await poll(
     () =>
@@ -215,7 +206,7 @@ try {
     false,
   );
   assert.equal(
-    await page.getByRole("button", { name: /Agent control/ }).count(),
+    await page.getByRole("button", { name: /Agent control/, includeHidden: true }).count(),
     0,
   );
   checks.push(
@@ -271,10 +262,7 @@ try {
     "touch keyboard focus, Enter and Ctrl C work; bracketed multiline paste waits for Enter; arrow keys honor application and normal cursor modes",
   );
 
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Folders", exact: true })
-    .click();
+  await showInbox(page);
   await page
     .locator(".sidebar .session-row")
     .filter({ hasText: "Shell" })
@@ -287,18 +275,11 @@ try {
     .locator(".sidebar .session-row")
     .filter({ hasText: "Shell" })
     .click();
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Files", exact: true })
-    .click();
-  await page
-    .locator(".panel-tabs")
-    .getByRole("button", { name: "Files", exact: true })
-    .click();
+  await tab(page, "Files");
   await page
     .getByRole("button", { name: "mobile-proof.txt", exact: true })
     .click();
-  await page.locator(".editor-overlay").waitFor();
+  await page.locator(".review-view > header").waitFor();
   await page.waitForFunction(() =>
     document
       .querySelector(".monaco-editor .view-lines")
@@ -311,67 +292,7 @@ try {
     path: path.join(screenshotDir, "phone-files.png"),
   });
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Board", exact: true })
-    .click();
-  // Live session board by touch: lanes scroll with snap, Move to… files the
-  // card through the gateway, and a tap opens the full-screen live card.
-  await page.getByRole("button", { name: "Sessions", exact: true }).click();
-  await page.locator(".lanes").waitFor();
-  assert.equal(
-    await page
-      .locator(".lanes")
-      .evaluate(
-        (element) =>
-          element.scrollWidth > element.clientWidth &&
-          getComputedStyle(element).scrollSnapType.startsWith("x"),
-      ),
-    true,
-  );
-  await noOverflow(page);
-  const phoneCard = page.locator(".session-card").filter({ hasText: "Shell" });
-  await phoneCard.getByRole("button", { name: /^Move to… \(/ }).tap();
-  await phoneCard.getByRole("menuitem", { name: "Review" }).tap();
-  await poll(
-    async () =>
-      (await page.evaluate(workspaceSnapshotWithNotes)).sessions[0].lane ===
-      "review",
-    "phone Move to Review",
-  );
-  await page
-    .locator('.lane[data-lane="review"] .session-card')
-    .filter({ hasText: "Shell" })
-    .waitFor();
-  await page
-    .locator('.lane[data-lane="review"]')
-    .evaluate((element) => element.scrollIntoView({ inline: "start" }));
-  await noOverflow(page);
-  await page.screenshot({
-    animations: "disabled",
-    path: path.join(screenshotDir, "board-phone.png"),
-  });
-  await page.locator('.lane[data-lane="review"] .session-card-open').tap();
-  const phoneLive = page.getByRole("dialog", { name: /^Live card/ });
-  await phoneLive.waitFor();
-  await page.getByRole("button", { name: "Focus terminal keyboard" }).waitFor();
-  const liveBounds = await phoneLive.boundingBox();
-  assert.ok(
-    liveBounds.x <= 1 && liveBounds.width >= 389,
-    "live card is full-screen",
-  );
-  await noOverflow(page);
-  await page.getByRole("button", { name: "Close live card" }).tap();
-  await phoneLive.waitFor({ state: "detached" });
-  const placedPhone = (await page.evaluate(workspaceSnapshotWithNotes))
-    .sessions[0];
-  assert.equal(placedPhone.status, "running");
-  assert.equal(placedPhone.generation, original.sessions[0].generation);
-  assert.equal(placedPhone.placementRevision, 1);
-  checks.push(
-    "phone session board: lanes scroll with snap; Move to… by touch places the card remotely; tap opens a full-screen live card; closing keeps the same running session",
-  );
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await folderTab(page, "Tasks");
   assert.equal(
     await page
       .locator(".board")
@@ -383,7 +304,7 @@ try {
     animations: "disabled",
     path: path.join(screenshotDir, "phone-board.png"),
   });
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await tab(page, "Notes");
   await page.getByRole("button", { name: "Add note", exact: true }).click();
   await page.evaluate(() => {
     const invoke = window.workspace.invoke.bind(window.workspace);
@@ -403,8 +324,8 @@ try {
       return result;
     };
   });
-  const canvasNote = page.getByLabel("Canvas note");
-  await canvasNote.fill("The same workspace note,");
+  const noteText = page.getByLabel(/^Text of /);
+  await noteText.fill("The same workspace note,");
   await poll(
     async () =>
       (await page.evaluate(workspaceSnapshotWithNotes)).notes[0]?.body ===
@@ -421,8 +342,8 @@ try {
     true,
     "pending note protects a canceled unload",
   );
-  await canvasNote.focus();
-  await canvasNote.evaluate((element) =>
+  await noteText.focus();
+  await noteText.evaluate((element) =>
     element.setSelectionRange(element.value.length, element.value.length),
   );
   await page.keyboard.type(" written from a phone viewport");
@@ -432,7 +353,7 @@ try {
     (snapshot) => window.workspace.emit({ type: "snapshot", snapshot }),
     firstNoteSnapshot,
   );
-  assert.equal(await canvasNote.inputValue(), continuedNote);
+  assert.equal(await noteText.inputValue(), continuedNote);
   await poll(
     async () =>
       (await page.evaluate(workspaceSnapshotWithNotes)).notes[0]?.body ===
@@ -445,7 +366,7 @@ try {
     firstNoteSnapshot,
   );
   assert.equal(
-    await canvasNote.inputValue(),
+    await noteText.inputValue(),
     continuedNote,
     "stale acknowledged snapshot cannot revert the local draft",
   );
@@ -453,14 +374,11 @@ try {
     (await page.evaluate(workspaceSnapshotWithNotes)).notes[0].body,
     continuedNote,
   );
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Terminal", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  await page.getByLabel("Canvas note").waitFor();
+  await openSession(page);
+  await tab(page, "Notes");
+  await page.getByLabel(/^Text of /).waitFor();
   assert.equal(
-    await page.getByLabel("Canvas note").inputValue(),
+    await page.getByLabel(/^Text of /).inputValue(),
     continuedNote,
     "a note remount cannot initialize from an older snapshot",
   );
@@ -469,13 +387,10 @@ try {
     window.workspace.emit({ type: "core.status", status: "ready" });
   }, firstNoteSnapshot);
   await page.waitForFunction(() => globalThis.__staleNoteReloaded);
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Terminal", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await openSession(page);
+  await tab(page, "Notes");
   assert.equal(
-    await canvasNote.inputValue(),
+    await noteText.inputValue(),
     continuedNote,
     "a stale reload cannot rebind an older note on remount",
   );
@@ -488,14 +403,11 @@ try {
       snapshot: { ...snapshot, notes: [] },
     });
   }, latestNoteSnapshot);
-  await canvasNote.waitFor({ state: "detached" });
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Terminal", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await noteText.waitFor({ state: "detached" });
+  await openSession(page);
+  await tab(page, "Notes");
   assert.equal(
-    await canvasNote.count(),
+    await noteText.count(),
     0,
     "removed notes stay removed on remount",
   );
@@ -503,13 +415,13 @@ try {
     (snapshot) => window.workspace.emit({ type: "snapshot", snapshot }),
     latestNoteSnapshot,
   );
-  await canvasNote.waitFor();
-  assert.equal(await canvasNote.inputValue(), continuedNote);
+  await noteText.waitFor();
+  assert.equal(await noteText.inputValue(), continuedNote);
   checks.push(
-    "delayed note acknowledgements, canceled unload, stale event/reload snapshots and canvas remounts preserve exact visible/durable text; removed notes stay removed",
+    "delayed note acknowledgements, canceled unload, stale event/reload snapshots and note remounts preserve exact visible/durable text; removed notes stay removed",
   );
-  await canvasNote.focus();
-  await canvasNote.evaluate((element) =>
+  await noteText.focus();
+  await noteText.evaluate((element) =>
     element.setSelectionRange(element.value.length, element.value.length),
   );
   await page.keyboard.type(".");
@@ -524,23 +436,21 @@ try {
       continuedNote + ".",
     "pending note flush before explicit sign out",
   );
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  assert.equal(await canvasNote.inputValue(), continuedNote + ".");
+  await openSession(page);
+  await tab(page, "Notes");
+  assert.equal(await noteText.inputValue(), continuedNote + ".");
   checks.push(
-    "manual sign out flushes the latest pending canvas note before revoking access",
+    "manual sign out flushes the latest pending note before revoking access",
   );
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Terminal", exact: true })
-    .click();
+  await openSession(page);
   checks.push(
-    "touch project/task drawer, files editor, horizontally scrolling board and persistent canvas note",
+    "touch inbox, files editor, horizontally scrolling tasks and a persistent note",
   );
 
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForFunction(
     () =>
-      document.querySelector(".mobile-navigation").getBoundingClientRect()
+      document.querySelector(".page-tabs").getBoundingClientRect()
         .bottom <=
       innerHeight + 1,
   );
@@ -629,10 +539,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(info.url);
   await page.getByText("Connected to workspace", { exact: true }).waitFor();
-  await page
-    .locator(".session-identity strong")
-    .filter({ hasText: "Shell" })
-    .waitFor();
+  await openSession(page, "Shell");
   await poll(
     () =>
       page.getByRole("button", { name: "Focus terminal keyboard" }).isEnabled(),
@@ -663,7 +570,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await noOverflow(page);
   assert.equal(await page.locator(".sidebar").isVisible(), true);
-  assert.equal(await page.locator(".review-panel").isVisible(), true);
+  assert.equal(await page.locator(".session-view").isVisible(), true);
   await page.screenshot({
     animations: "disabled",
     path: path.join(screenshotDir, "browser-desktop.png"),
@@ -675,10 +582,7 @@ try {
   await second.getByLabel("Pairing code", { exact: true }).fill(secret);
   await second.getByRole("button", { name: "Connect", exact: true }).click();
   await second.getByText("Connected to workspace", { exact: true }).waitFor();
-  await second
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Folders", exact: true })
-    .click();
+  await showInbox(second);
   await second
     .locator(".sidebar .session-row")
     .filter({ hasText: "Shell" })
@@ -782,14 +686,7 @@ try {
   );
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Files", exact: true })
-    .click();
-  await page
-    .locator(".panel-tabs")
-    .getByRole("button", { name: "Worktrees", exact: true })
-    .click();
+  await folderTab(page, "Worktrees");
   await page
     .getByLabel("New worktree branch", { exact: true })
     .fill("phone-review");
@@ -800,10 +697,7 @@ try {
     .locator(".worktree-card")
     .filter({ hasText: "phone-review" })
     .waitFor();
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Board", exact: true })
-    .click();
+  await folderTab(page, "Tasks");
   await page
     .getByRole("button", { name: "Continue from my phone", exact: true })
     .click();
@@ -825,16 +719,9 @@ try {
       page.getByRole("button", { name: "Focus terminal keyboard" }).isEnabled(),
     "worktree attempt attached",
   );
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Files", exact: true })
-    .click();
-  await page
-    .locator(".panel-tabs")
-    .getByRole("button", { name: "Files", exact: true })
-    .click();
+  await tab(page, "Files");
   await page.getByRole("button", { name: "hello.txt", exact: true }).click();
-  await page.locator(".editor-overlay").waitFor();
+  await page.locator(".review-view > header").waitFor();
   assert.equal(
     await page.locator(".error-banner").count(),
     0,
@@ -860,19 +747,16 @@ try {
     "worktree save preserves main repository file",
   );
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
-  await page
-    .locator(".panel-tabs")
-    .getByRole("button", { name: /^Changes/ })
-    .click();
+  await tab(page, "Changes");
   await page
     .getByRole("button", { name: "Refresh files and git", exact: true })
     .click();
   await page
-    .locator(".file-row > button:first-child")
+    .locator(".file-row > button")
     .filter({ hasText: "hello.txt" })
     .click();
   await page
-    .locator(".editor-overlay")
+    .locator(".review-view > header")
     .getByText("hello.txt", { exact: true })
     .waitFor();
   await page.waitForFunction(() =>
@@ -887,10 +771,7 @@ try {
     "remote git.diff payload accepted",
   );
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Terminal", exact: true })
-    .click();
+  await openSession(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   checks.push(
     "mobile worktree creation, scoped file read/save and tracked diff use valid remote command scopes; main repository file is preserved",
@@ -922,10 +803,7 @@ try {
   checks.push(
     "wide browser retains desktop layout; PWA manifest and worker available; cache contains no HTML/API/private workspace responses",
   );
-  await page
-    .locator(".panel-tabs")
-    .getByRole("button", { name: "Files", exact: true })
-    .click();
+  await tab(page, "Files");
   await page.getByRole("button", { name: "hello.txt", exact: true }).click();
   await page
     .locator(".monaco-editor textarea")

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { folderTab, moreAction, openSession, tab } from "./ui.mjs";
 const fixture = await mkdtemp(path.join(tmpdir(), "agent-lifecycle-ui-"));
 const repo = path.join(fixture, "repo");
 await mkdir(repo);
@@ -53,7 +54,7 @@ try {
     .filter({ hasText: "Session lifecycle" })
     .click();
   await page.locator(".terminal-connection").waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await folderTab(page, "Tasks");
   const runningState = await invoke("snapshot");
   const unknownState = structuredClone(runningState);
   unknownState.sessions[0].status = "unknown";
@@ -64,7 +65,7 @@ try {
       snapshot,
     });
   }, unknownState);
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
+  await openSession(page);
   await page.getByText("Session state is unknown.", { exact: false }).waitFor();
   assert.equal(await page.locator(".terminal-connection").count(), 0);
   await page.getByRole("button", { name: "Reconnect", exact: true }).click();
@@ -100,8 +101,8 @@ try {
   await page.keyboard.press("Enter");
   await page.locator(".session-ended").waitFor();
   assert.equal(await page.locator(".terminal-connection").count(), 0);
-  await page.getByRole("button", { name: "Board", exact: true }).click();
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
+  await folderTab(page, "Tasks");
+  await openSession(page);
   await page.locator(".session-ended").waitFor();
   // The ended process left its final screen; a fresh view shows it read-only.
   await page.waitForFunction(() =>
@@ -110,15 +111,10 @@ try {
       ?.textContent?.includes("FINAL_OUTPUT_246"),
   );
   assert.equal(await page.locator(".terminal-connection").count(), 0);
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  await page.getByRole("checkbox", { name: "Show ended" }).check();
-  await page.locator(".terminal-ended").waitFor();
-  assert.equal(await page.locator(".terminal-connection").count(), 0);
   checks.push(
-    "natural shell exit, terminal and canvas remount show ended state and saved final screen without spinner",
+    "natural shell exit, and coming back from Tasks, show ended state and saved final screen without spinner",
   );
-  await page.getByRole("button", { name: "Board", exact: true }).click();
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await folderTab(page, "Tasks");
   await page
     .getByRole("button", { name: "Session lifecycle", exact: true })
     .click();
@@ -179,17 +175,17 @@ try {
     .waitFor({ state: "detached" });
   await page.locator(".terminal-connection").waitFor({ state: "detached" });
   page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "End", exact: true }).click();
+  await moreAction(page, "End session");
   await page.locator(".session-ended").waitFor();
-  await page.getByRole("button", { name: "Board", exact: true }).click();
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
+  await folderTab(page, "Tasks");
+  await openSession(page);
   await page.locator(".session-ended").waitFor();
   assert.equal(await page.locator(".terminal-connection").count(), 0);
   await page.screenshot({ path: path.join(fixture, "ended.png") });
   checks.push(
     "explicit terminate and remount show ended state without spinner",
   );
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await tab(page, "Notes");
   await page.evaluate(() => {
     window.__noteTrail = [];
     window.workspace.subscribe((e) => {
@@ -200,7 +196,7 @@ try {
     });
   });
   await page.getByRole("button", { name: "Add note", exact: true }).click();
-  const note = page.getByLabel("Canvas note");
+  const note = page.getByLabel(/^Text of /);
   await note.fill("Autosave while this note remains focused");
   await pollFunction(page, async () => {
     const state = await (async () => {
@@ -217,7 +213,7 @@ try {
     return state.notes[0]?.body === "Autosave while this note remains focused";
   });
   assert(await note.evaluate((element) => element === document.activeElement));
-  checks.push("canvas note autosaves without blur");
+  checks.push("a note autosaves without blur");
   await app.evaluate(({ dialog }) => {
     globalThis.__noteClosePrompts = 0;
     dialog.showMessageBoxSync = () => {
@@ -306,9 +302,9 @@ try {
   page = await app.firstWindow();
   page.setDefaultTimeout(20000);
   await page.waitForFunction(() => !!window.workspace);
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await tab(page, "Notes");
   assert.equal(
-    await page.getByLabel("Canvas note").inputValue(),
+    await page.getByLabel(/^Text of /).inputValue(),
     "Newest focused note survives closing and reopening; continued after cancel",
   );
   await page.screenshot({

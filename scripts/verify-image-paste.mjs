@@ -70,12 +70,12 @@ const setClipboardImage = (bytes) =>
 try {
   await page.waitForFunction(() => !!window.workspace);
   await command("project.add", { path: repo });
-  await page.getByRole("button", { name: "Open Shell here" }).waitFor();
-  await page.getByRole("button", { name: "Open Shell here", exact: true }).click();
+  await page.getByRole("button", { name: "Open a shell" }).waitFor();
+  await page.getByRole("button", { name: "Open a shell", exact: true }).click();
   await page.locator(".xterm-helper-textarea").waitFor();
   const pasteButton = page.getByRole("button", { name: "Paste image" });
   await page.waitForFunction(() =>
-    [...document.querySelectorAll(".session-actions button")].some(
+    [...document.querySelectorAll(".session-foot button")].some(
       (b) => b.textContent?.includes("Paste image") && !b.disabled,
     ),
   );
@@ -166,7 +166,6 @@ try {
   await input.press("Enter");
   await page.locator(".session-identity .session-title").filter({ hasText: "Screenshot run" }).waitFor();
   await page.locator(".session-row strong").filter({ hasText: "Screenshot run" }).waitFor();
-  await page.locator(".session-tab").filter({ hasText: "Screenshot run" }).waitFor();
   await page.screenshot({ path: path.join(fixture, "renamed.png") });
   await page.locator(".session-identity .session-title").dblclick();
   await input.fill("Discarded");

@@ -334,7 +334,6 @@ export function AssistCommitDialog({
     <Backdrop label="Suggest commit message" onClose={close}>
       <header>
         <div>
-          <div className="eyebrow">AI suggestion</div>
           <h2>Suggest commit message</h2>
         </div>
         <button className="icon-button" onClick={close} aria-label="Close">
@@ -513,7 +512,6 @@ export function AssistNameDialog({
     <Backdrop label="Suggest session name" onClose={close}>
       <header>
         <div>
-          <div className="eyebrow">AI suggestion</div>
           <h2>Suggest a name</h2>
         </div>
         <button className="icon-button" onClick={close} aria-label="Close">

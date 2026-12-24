@@ -1,5 +1,7 @@
 # Claude to Codex connections — 0.4.2
 
+> **Later change:** the interface was rebuilt around an inbox, and the Canvas, session board and side panels described here are gone. This page records its version; [design.md](design.md) describes the current interface.
+
 Verified 2026-11-03 on macOS arm64, branch `codex/ux-repair`.
 
 Opening **Connect agents** from Codex previously showed an empty link list and told the owner to find a Claude source on Canvas. The dialog had no source selector, so the visible entry point could not complete the handoff.

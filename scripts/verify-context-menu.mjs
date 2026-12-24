@@ -60,7 +60,7 @@ try {
     repo,
   );
   await page
-    .getByRole("button", { name: "Open Shell here", exact: true })
+    .getByRole("button", { name: "Open a shell", exact: true })
     .click();
   await page.locator(".xterm-helper-textarea").waitFor();
   const row = () => page.locator(".sidebar .session-row").first();
@@ -117,7 +117,7 @@ try {
     .click({
       button: "right",
     });
-  const ended = page.getByRole("button", { name: /^Ended · / });
+  const ended = page.getByRole("button", { name: /^Ended \d/ });
   await ended.waitFor();
   if ((await ended.getAttribute("aria-expanded")) !== "true")
     await ended.click();

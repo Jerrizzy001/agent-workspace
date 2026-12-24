@@ -106,7 +106,6 @@ export function PublishPreview({
       >
         <header>
           <div>
-            <div className="eyebrow">Team</div>
             <h2 id="team-preview-title">
               {preview?.sharedTaskId
                 ? "Update the shared task"
@@ -138,7 +137,7 @@ export function PublishPreview({
                 <li>
                   first messages, prompts, transcripts and terminal output
                 </li>
-                <li>attempts, sessions, notes and canvas</li>
+                <li>attempts, sessions and notes</li>
               </ul>
             </div>
             <p className="form-hint">

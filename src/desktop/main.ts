@@ -10,10 +10,8 @@ import {
   screen,
   session,
   shell,
-  systemPreferences,
   utilityProcess,
 } from "electron";
-import { accentCSS, accentTokens } from "../shared/accent-colors";
 import { createTeamDesktop, electronSecretStore } from "./team";
 import path from "node:path";
 import os from "node:os";
@@ -440,7 +438,7 @@ function buildMenu() {
   app.setAboutPanelOptions({
     applicationName: "Agent Workspace",
     credits:
-      "Built with Electron, React, React Flow (xyflow, MIT), xterm.js (MIT), " +
+      "Built with Electron, React, xterm.js (MIT), " +
       "Monaco Editor (MIT), sherpa-onnx (Apache-2.0), ONNX Runtime (MIT), " +
       "Lucide icons (ISC) and node-qrcode (MIT).",
   });
@@ -498,7 +496,12 @@ function buildMenu() {
           ...shown("CmdOrCtrl+O"),
           click: send("open-folder"),
         },
-        { label: "New Task", ...shown("CmdOrCtrl+N"), click: send("new-task") },
+        {
+          label: "New Session",
+          ...shown("CmdOrCtrl+N"),
+          click: send("new-session"),
+        },
+        { label: "New Task…", click: send("new-task") },
         { type: "separator" },
         ...(mac
           ? [{ role: "close" as const }]
@@ -522,12 +525,19 @@ function buildMenu() {
           click: send("palette"),
         },
         { type: "separator" },
-        { label: "Terminals", click: send("view-terminals") },
-        { label: "Board", click: send("view-board") },
-        { label: "Canvas", click: send("view-canvas") },
+        {
+          label: "Next That Needs You",
+          ...shown("CmdOrCtrl+J"),
+          click: send("next-waiting"),
+        },
         { type: "separator" },
-        { label: "Toggle Folders and Sessions", click: send("toggle-sidebar") },
-        { label: "Toggle Files and Changes", click: send("toggle-files") },
+        { label: "Terminal", click: send("view-terminal") },
+        { label: "Changes", click: send("view-changes") },
+        { label: "Files", click: send("view-files") },
+        { label: "Tasks", click: send("view-tasks") },
+        { label: "Notes", click: send("view-notes") },
+        { type: "separator" },
+        { label: "Show or Hide Inbox", click: send("toggle-sidebar") },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
@@ -540,43 +550,6 @@ function buildMenu() {
     { role: "windowMenu" },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-}
-// The macOS accent colour drives the renderer's accent tokens. Injected as
-// CSS so it applies before first paint and updates when the user changes it.
-function systemAccentCSS() {
-  try {
-    const tokens = accentTokens(systemPreferences.getAccentColor());
-    return tokens ? accentCSS(tokens) : undefined;
-  } catch {
-    return undefined; // Not available on this platform: tokens.css fallback.
-  }
-}
-function installSystemAccent(target: BrowserWindow) {
-  let key: string | undefined;
-  const apply = async () => {
-    const css = systemAccentCSS();
-    if (!css || target.isDestroyed()) return;
-    const previous = key;
-    key = await target.webContents.insertCSS(css);
-    if (previous) await target.webContents.removeInsertedCSS(previous);
-  };
-  target.webContents.on("did-finish-load", () => {
-    key = undefined;
-    void apply();
-  });
-  if (process.platform === "darwin") {
-    const id = systemPreferences.subscribeNotification(
-      "AppleColorPreferencesChangedNotification",
-      () => void apply(),
-    );
-    target.on("closed", () => systemPreferences.unsubscribeNotification(id));
-  } else {
-    const onChange = () => void apply();
-    systemPreferences.on("accent-color-changed", onChange);
-    target.on("closed", () =>
-      systemPreferences.off("accent-color-changed", onChange),
-    );
-  }
 }
 let windowState: ReturnType<typeof windowStateFile> | undefined;
 function createWindow() {
@@ -598,11 +571,9 @@ function createWindow() {
       ? {
           titleBarStyle: "hiddenInset" as const,
           trafficLightPosition: { x: 20, y: 19 },
-          vibrancy: "sidebar" as const,
-          visualEffectState: "followWindow" as const,
-          backgroundColor: "#00000000",
         }
-      : { backgroundColor: "#1e1e1e" }),
+      : {}),
+    backgroundColor: "#0c1516",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -649,7 +620,6 @@ function createWindow() {
     if (template.length)
       Menu.buildFromTemplate(template).popup({ window: window! });
   });
-  installSystemAccent(window);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (ev, url) => {
     if (url !== window?.webContents.getURL()) ev.preventDefault();
@@ -691,7 +661,7 @@ else {
     window?.focus();
   });
   app.whenReady().then(() => {
-    // Native materials (sidebar vibrancy, menus) follow the in-app choice.
+    // Native materials (menus, dialogs) follow the in-app choice.
     ipcMain.on("workspace:appearance", (ev, mode: unknown) => {
       if (ev.sender !== window?.webContents) return;
       if (mode === "light" || mode === "dark" || mode === "system")

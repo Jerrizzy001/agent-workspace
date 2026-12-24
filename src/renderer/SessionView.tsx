@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  Archive,
+  ArrowRight,
   Ellipsis,
+  GitBranch,
   GitFork,
   History,
   ImagePlus,
@@ -21,7 +24,7 @@ import {
 import type { Project, Session } from "../shared/contracts";
 import { TerminalView } from "./TerminalView";
 import { providerName, sessionLocation, sessionState } from "./sessions";
-import { ProviderGlyph, StatusBadge } from "./ui";
+import { StatusBadge } from "./ui";
 import { DictationToolbar } from "./DictationControl";
 import { dictationAvailable, isDictationShortcut } from "./dictation";
 import { AgentControlButton } from "./AgentControl";
@@ -45,7 +48,37 @@ export function SessionView({
   onOpen,
   handoffDraft,
   clearHandoff,
+  host,
+  branch: gitBranch = "",
+  terminalShown = true,
+  before,
+  tabs,
+  notice,
+  busy = false,
+  next = "",
+  onNext,
+  onFolder,
+  onAskForChanges,
+  onArchive,
 }: {
+  /** Label of the SSH host it runs on. */
+  host?: string;
+  /** Git branch of the folder or worktree it works in. */
+  branch?: string;
+  /** False while another tab covers the terminal, which stays connected. */
+  terminalShown?: boolean;
+  /** Controls before the title, and the page's tabs below it. */
+  before?: ReactNode;
+  tabs?: ReactNode;
+  notice?: ReactNode;
+  busy?: boolean;
+  /** Title of another session that is waiting for the owner. */
+  next?: string;
+  onNext?: () => void;
+  onFolder?: () => void;
+  /** While reviewing: go back to the agent to say what to change. */
+  onAskForChanges?: () => void;
+  onArchive?: (session: Session, hidden: boolean) => void;
   session: Session;
   /** Raised when the owner explicitly opens this session. */
   focusRequest?: number;
@@ -169,6 +202,31 @@ export function SessionView({
       );
   };
   const state = sessionState(session);
+  const more = useRef<HTMLDetailsElement>(null);
+  // The menu's items stay mounted (some own a dialog); clicking elsewhere,
+  // choosing one or Escape folds it away.
+  useEffect(() => {
+    const fold = (event: MouseEvent) => {
+      const menu = more.current;
+      if (!menu?.open) return;
+      const target = event.target as Element;
+      if (menu.contains(target) && !target.closest(".session-more-menu button"))
+        return;
+      menu.open = false;
+    };
+    const key = (event: KeyboardEvent) => {
+      const menu = more.current;
+      if (event.key !== "Escape" || !menu?.open) return;
+      menu.open = false;
+      menu.querySelector("summary")?.focus();
+    };
+    window.addEventListener("click", fold);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("click", fold);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
   const identity = {
     sessionId: session.id,
     generation: session.generation,
@@ -181,15 +239,21 @@ export function SessionView({
     !session.exitCode &&
     ["claude", "codex"].includes(session.provider) &&
     !!session.conversationId;
+  const location = sessionLocation(session, project);
+  const canConnect = ownerLocal && !!titleOf;
   return (
     <section
-      className={"session-view tone-" + state.tone}
+      className={
+        "session-view tone-" + state.tone + (terminalShown ? "" : " covered")
+      }
       aria-label={`${name} session`}
+      inert={busy}
+      aria-busy={busy}
     >
-      <header className="session-bar">
-        <div className="session-identity">
-          <ProviderGlyph provider={session.provider} size={16} />
-          <div>
+      <header className="page-head">
+        <div className="page-row">
+          {before}
+          <div className="page-identity session-identity">
             {renaming ? (
               <span className="session-rename-row">
                 <input
@@ -234,7 +298,7 @@ export function SessionView({
                 ) : null}
               </span>
             ) : (
-              <strong>
+              <h1>
                 <span
                   className="session-title"
                   title="Double-click to rename"
@@ -250,19 +314,39 @@ export function SessionView({
                 >
                   <Pencil size={12} />
                 </button>
-                <StatusBadge session={session} />
-              </strong>
+              </h1>
             )}
-            <span className="session-meta" title={session.cwd}>
-              <code>
-                {sessionLocation(session, project) === "/"
-                  ? project?.name || session.cwd
-                  : (project ? project.name + "/" : "") +
-                    sessionLocation(session, project)}
-              </code>
-              {session.model ? <span>· {session.model}</span> : null}
-              {session.resumedFrom ? <span>· resumed</span> : null}
-              {session.provider === "claude" && ownerLocal ? (
+            <p className="page-meta session-meta">
+              <StatusBadge session={session} />
+              <span title={session.cwd}>
+                {onFolder ? (
+                  <button
+                    className="text-button"
+                    title={`Open ${project?.name || "folder"}`}
+                    onClick={onFolder}
+                  >
+                    {project?.name || session.cwd}
+                  </button>
+                ) : (
+                  project?.name || session.cwd
+                )}
+                {location === "/" ? "" : "/" + location}
+              </span>
+              {host ? <span>on {host}</span> : null}
+              {gitBranch ? (
+                <span className="page-branch">
+                  <GitBranch size={13} />
+                  {gitBranch}
+                </span>
+              ) : null}
+              <span>
+                {name}
+                {session.model ? ` ${session.model}` : ""}
+              </span>
+              {session.resumedFrom ? <span>Resumed</span> : null}
+              {session.provider === "claude" &&
+              ownerLocal &&
+              (profileName || session.profileSetup || profiles.profiles.length) ? (
                 <span
                   className="profile-chip"
                   title={
@@ -271,8 +355,8 @@ export function SessionView({
                       : "Your usual Claude sign-in"
                   }
                 >
-                  {session.profileSetup ? "Sign-in · " : ""}
-                  {profileName ?? "Default"}
+                  {session.profileSetup ? "Sign-in, " : ""}
+                  {profileName ?? "Default sign-in"}
                 </span>
               ) : null}
               {session.forkedFrom ? (
@@ -293,23 +377,122 @@ export function SessionView({
                   <GitFork size={10} aria-hidden="true" />
                   Branch
                   {session.conversationState === "unknown"
-                    ? " · unknown"
+                    ? ", unknown"
                     : session.conversationState === "pending"
-                      ? " · …"
+                      ? "…"
                       : ""}
                 </span>
               ) : null}
-            </span>
+            </p>
           </div>
-        </div>
         <div className="session-actions">
-          {ownerLocal && (canBranch || session.status === "running") ? (
-            <details className="session-more">
-              <summary title="More actions">
-                <Ellipsis size={15} aria-hidden="true" />
-                <span className="action-label">More actions</span>
+          {onAskForChanges &&
+          session.status === "running" &&
+          session.provider !== "shell" ? (
+            <button className="button" onClick={onAskForChanges}>
+              Ask for changes
+            </button>
+          ) : null}
+          {session.status === "running" && terminalShown ? (
+              <button
+                className="button"
+                title="Send Ctrl+C to the running program"
+                disabled={!viewerId}
+                onClick={() =>
+                  void window.workspace
+                    .invoke("session.input", {
+                      ...identity,
+                      viewerId,
+                      data: "\u0003",
+                    })
+                    .catch(report)
+                }
+              >
+                <Zap size={13} />
+                <span className="action-label">Interrupt</span>
+              </button>
+          ) : null}
+          {session.status === "exited" ? (
+            <>
+              {resumable ? (
+                <button
+                  className="button"
+                  onClick={() => onResume(session)}
+                  title={
+                    session.provider === "claude"
+                      ? "Continue this Claude conversation in a new session"
+                      : "Continue this Codex conversation in a new session"
+                  }
+                >
+                  <History size={13} />
+                  {session.provider === "claude"
+                    ? "Resume conversation"
+                    : "Resume…"}
+                </button>
+              ) : null}
+              <button
+                className="button primary"
+                onClick={() => onRestart(session)}
+              >
+                <Play size={12} />
+                New {name} here
+              </button>
+              {onArchive ? (
+                <button
+                  className="button"
+                  title={
+                    session.canvasHidden
+                      ? "Put it back in the inbox's Ended list"
+                      : "Take it out of the inbox; its history is kept"
+                  }
+                  onClick={() => onArchive(session, !session.canvasHidden)}
+                >
+                  <Archive size={14} />
+                  <span className="action-label">
+                    {session.canvasHidden ? "Restore" : "Archive"}
+                  </span>
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {canConnect || session.status === "running" || canBranch ? (
+            <details className="session-more" ref={more}>
+              <summary aria-label="More actions" title="More actions">
+                <Ellipsis size={17} aria-hidden="true" />
               </summary>
               <div className="session-more-menu">
+                {canConnect ? (
+                  <button
+                    className="button ghost small"
+                    title="Share a reviewed copy of a Claude conversation with another session, or revoke links"
+                    onClick={() => setLinksOpen(true)}
+                  >
+                    <Link2 size={14} />
+                    Connect agents
+                  </button>
+                ) : null}
+                {canBranch ? (
+                  <button
+                    className="button ghost small"
+                    disabled={!claudeIdle || branching}
+                    title={
+                      claudeIdle
+                        ? "Branch: a new session continuing a copy of this conversation (same profile and folder). This one is not changed."
+                        : "Branch when Claude has finished its turn"
+                    }
+                    onClick={() => void branch()}
+                  >
+                    {branching ? (
+                      <LoaderCircle size={13} className="spin" />
+                    ) : (
+                      <GitFork size={13} />
+                    )}
+                    Branch
+                  </button>
+                ) : null}
+                {ownerLocal ? (
+                  <AgentControlButton session={session} report={report} />
+                ) : null}
                 {ownerLocal &&
                 session.activityTracking &&
                 (session.activity === "running" ||
@@ -333,72 +516,7 @@ export function SessionView({
                     Mark turn idle…
                   </button>
                 ) : null}
-                {canBranch ? (
-                  <button
-                    className="button ghost small"
-                    disabled={!claudeIdle || branching}
-                    title={
-                      claudeIdle
-                        ? "Branch: a new session continuing a copy of this conversation (same profile and folder). This one is not changed."
-                        : "Branch when Claude has finished its turn"
-                    }
-                    onClick={() => void branch()}
-                  >
-                    {branching ? (
-                      <LoaderCircle size={13} className="spin" />
-                    ) : (
-                      <GitFork size={13} />
-                    )}
-                    Branch
-                  </button>
-                ) : null}
-                {!session.hostId ? (
-                  <AgentControlButton session={session} report={report} />
-                ) : null}
-              </div>
-            </details>
-          ) : null}
-          {ownerLocal && titleOf ? (
-            <button
-              className="button ghost small"
-              title="Share a reviewed copy of a Claude conversation with another session, or revoke links"
-              onClick={() => setLinksOpen(true)}
-            >
-              <Link2 size={13} />
-              <span className="action-label">Connect agents</span>
-            </button>
-          ) : null}
-          {session.status === "running" ? (
-            <>
-              {/* Pasted images stay on this computer. */}
-              {window.workspace.clipboardImage && !session.hostId ? (
-                <button
-                  className="button ghost small"
-                  title="Save the clipboard image privately and type its path (no Enter)"
-                  disabled={!viewerId}
-                  onClick={() => setImagePasteRequest((value) => value + 1)}
-                >
-                  <ImagePlus size={13} />
-                  <span className="action-label">Paste image</span>
-                </button>
-              ) : null}
-              <button
-                className="button ghost small"
-                title="Send Ctrl+C to the running program"
-                disabled={!viewerId}
-                onClick={() =>
-                  void window.workspace
-                    .invoke("session.input", {
-                      ...identity,
-                      viewerId,
-                      data: "\u0003",
-                    })
-                    .catch(report)
-                }
-              >
-                <Zap size={13} />
-                <span className="action-label">Interrupt</span>
-              </button>
+                {session.status === "running" ? (
               <button
                 className="button danger small"
                 title="End this session"
@@ -414,39 +532,18 @@ export function SessionView({
                 }}
               >
                 <Square size={11} />
-                <span className="action-label">End</span>
+                <span className="action-label">End session</span>
               </button>
-            </>
-          ) : null}
-          {session.status === "exited" ? (
-            <>
-              {resumable ? (
-                <button
-                  className="button small"
-                  onClick={() => onResume(session)}
-                  title={
-                    session.provider === "claude"
-                      ? "Continue this Claude conversation in a new session"
-                      : "Continue this Codex conversation in a new session"
-                  }
-                >
-                  <History size={13} />
-                  {session.provider === "claude"
-                    ? "Resume conversation"
-                    : "Resume…"}
-                </button>
-              ) : null}
-              <button
-                className="button primary small"
-                onClick={() => onRestart(session)}
-              >
-                <Play size={12} />
-                New {name} here
-              </button>
-            </>
+                ) : null}
+              </div>
+            </details>
           ) : null}
         </div>
+        </div>
+        {tabs}
       </header>
+      {notice}
+      <div className="session-body">
       {session.activity === "error" ? (
         <span role="status" className="session-recovery">
           Turn failed. Read the error below, then retry or use /model to choose
@@ -521,12 +618,45 @@ export function SessionView({
           dictationToggle={dictationToggle}
         />
       </div>
-      {dictationAvailable() && session.status === "running" ? (
-        <DictationToolbar
-          viewerId={viewerId}
-          onToggle={() => setDictationToggle((value) => value + 1)}
-        />
+      {session.status === "running" || (next && onNext) ? (
+        <footer className="session-foot">
+          {dictationAvailable() && session.status === "running" ? (
+            <DictationToolbar
+              viewerId={viewerId}
+              onToggle={() => setDictationToggle((value) => value + 1)}
+            />
+          ) : (
+            <span className="page-spacer" />
+          )}
+          {session.status === "running" ? (
+            <>
+              {/* Pasted images stay on this computer. */}
+              {window.workspace.clipboardImage && !session.hostId ? (
+                <button
+                  className="button"
+                  title="Save the clipboard image privately and type its path (no Enter)"
+                  disabled={!viewerId}
+                  onClick={() => setImagePasteRequest((value) => value + 1)}
+                >
+                  <ImagePlus size={13} />
+                  <span className="action-label">Paste image</span>
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {next && onNext ? (
+            <button
+              className="button primary next-waiting"
+              title={`${next} is waiting for you`}
+              onClick={onNext}
+            >
+              <span>Next: {next}</span>
+              <ArrowRight size={15} />
+            </button>
+          ) : null}
+        </footer>
       ) : null}
+      </div>
     </section>
   );
 }

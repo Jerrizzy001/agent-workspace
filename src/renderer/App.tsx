@@ -10,37 +10,21 @@ import {
   useState,
 } from "react";
 import {
-  Bell,
-  ChevronDown,
+  ArrowLeft,
+  Database,
   Ellipsis,
-  FileText,
-  Files,
-  FolderOpen,
-  FolderPlus,
+  GitBranch,
   KeyRound,
-  LayoutGrid,
-  Menu,
   Mic,
-  Sparkles,
-  Network,
+  Moon,
   PanelLeft,
-  PanelLeftClose,
-  PanelRight,
-  PanelRightClose,
-  Plus,
   RefreshCw,
   Search,
   Server,
   Smartphone,
+  Sparkles,
   Users,
-  SquareTerminal,
-  SunMoon,
   X,
-  GitBranch,
-  Database,
-  Moon,
-  Settings as SettingsIcon,
-  ChevronRight,
 } from "lucide-react";
 import type {
   ExecutionHostView,
@@ -55,22 +39,23 @@ import type {
 } from "../shared/contracts";
 import { ReviewPanel, type ReviewSummary } from "./ReviewPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { CanvasView } from "./CanvasView";
+import { Notes } from "./Notes";
+import { ConnectAgents } from "./ConnectAgents";
+import { Inbox } from "./Inbox";
+import { Tabs, folderTabs, sessionTabs, type Tab } from "./Tabs";
 import { RemoteAccessPanel } from "./RemoteAccessPanel";
-import { SSHProjectsPanel, hostStateLabel } from "./SSHProjectsPanel";
+import { SSHProjectsPanel } from "./SSHProjectsPanel";
 import { TeamPanel } from "./TeamPanel";
 import { FolderBrowser } from "./FolderBrowser";
-import { LaunchBar, savedModels, type LaunchChoices } from "./LaunchBar";
+import { StartPanel, savedModels, type LaunchChoices } from "./StartPanel";
 import { SessionView } from "./SessionView";
 import {
   ProfilesPanel,
-  profileLabel,
   profilesAvailable,
   refreshProfiles,
   useProfiles,
 } from "./ProfilesPanel";
 import { AttemptModal, Board, TaskModal, statusLabel } from "./Board";
-import { SessionBoard } from "./SessionBoard";
 import { isRemoteBrowser } from "./remote";
 import { DictationNotices, DictationSettings } from "./DictationControl";
 import { AssistSettings, assistAvailable, openAssistSettings } from "./assist";
@@ -96,11 +81,13 @@ import {
   orderSessions,
   providerName,
   providers,
+  inboxGroup,
   sessionLocation,
   sessionState,
+  sessionTime,
   sessionTitle,
 } from "./sessions";
-import { BrandMark, ProviderGlyph, StatusBadge } from "./ui";
+import { BrandMark } from "./ui";
 import { AppearanceSettings } from "./AppearanceSettings";
 
 const initial: Snapshot = {
@@ -131,8 +118,6 @@ function store(key: string, value: string) {
     /* Selection persistence is optional; credentials are never stored here. */
   }
 }
-type View = "terminals" | "board" | "canvas";
-type BoardMode = "sessions" | "tasks";
 type LaunchDraft = Pick<LaunchChoices, "prompt" | "worktreePath">;
 const emptyDraft: LaunchDraft = { prompt: "", worktreePath: "" };
 type LaunchProblem = {
@@ -158,10 +143,12 @@ export default function App() {
   const [taskId, setTaskId] = useState("");
   const [modalTask, setModalTask] = useState<Task | undefined>();
   const [taskColumn, setTaskColumn] = useState<TaskStatus>("backlog");
-  const [view, setView] = useState<View>("terminals");
-  const [boardMode, setBoardMode] = useState<BoardMode>(() =>
-    stored("board") === "tasks" ? "tasks" : "sessions",
+  /** The open part of the page; a session and a folder offer different ones. */
+  const [tab, setTab] = useState<Tab>(() =>
+    stored("session") ? "terminal" : "start",
   );
+  /** Narrow layouts show the inbox or the page, never both. */
+  const [listOpen, setListOpen] = useState(true);
   const [browsing, setBrowsing] = useState(false);
   /** Where new sessions open, and where the Files panel is, per folder. */
   const [targets, setTargets] = useState<Record<string, string>>({});
@@ -189,77 +176,17 @@ export default function App() {
   const [launching, setLaunching] = useState<Provider | null>(null);
   const [problem, setProblem] = useState<LaunchProblem | null>(null);
   const [git, setGit] = useState<ReviewSummary | null>(null);
-  const [filesOpen, setFilesOpen] = useState(
-    () => stored("files", "1") !== "0",
-  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => stored("sidebar") === "collapsed",
   );
   const sidebarRestore = useRef<HTMLButtonElement>(null);
   const sidebarCollapse = useRef<HTMLButtonElement>(null);
-  const filesToggle = useRef<HTMLButtonElement>(null);
-  const mobileFiles = useRef<HTMLButtonElement>(null);
   const toggleSidebar = (collapsed: boolean) => {
     setSidebarCollapsed(collapsed);
     requestAnimationFrame(() =>
       (collapsed ? sidebarRestore : sidebarCollapse).current?.focus(),
     );
   };
-  const collapseFiles = () => {
-    setFilesOpen(false);
-    setMobilePane("terminal");
-    requestAnimationFrame(() => {
-      (window.matchMedia(NARROW).matches
-        ? mobileFiles
-        : filesToggle
-      ).current?.focus();
-    });
-  };
-  const [drawer, setDrawer] = useState(false);
-  const drawerPanel = useRef<HTMLElement>(null);
-  // On narrow layouts the open drawer covers the page: focus moves into it,
-  // the page behind is inert, Escape closes it and focus goes back.
-  useEffect(() => {
-    if (!drawer) return;
-    const narrow = window.matchMedia(NARROW);
-    const panel = drawerPanel.current;
-    if (!narrow.matches || !panel) {
-      setDrawer(false);
-      return;
-    }
-    const opener = document.activeElement as HTMLElement | null;
-    const behind = [...(panel.parentElement?.children || [])].filter(
-      (el): el is HTMLElement =>
-        el instanceof HTMLElement &&
-        el !== panel &&
-        !el.classList.contains("drawer-scrim"),
-    );
-    const was = behind.map((el) => el.inert);
-    for (const el of behind) el.inert = true;
-    panel.querySelector<HTMLElement>(".drawer-close")?.focus();
-    const key = (event: KeyboardEvent) => {
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        document.querySelector('[role="dialog"][aria-modal="true"]')
-      )
-        return;
-      event.preventDefault();
-      setDrawer(false);
-    };
-    const widened = () => !narrow.matches && setDrawer(false);
-    window.addEventListener("keydown", key);
-    narrow.addEventListener("change", widened);
-    return () => {
-      window.removeEventListener("keydown", key);
-      narrow.removeEventListener("change", widened);
-      behind.forEach((el, i) => (el.inert = was[i]!));
-      if (opener?.isConnected && !panel.contains(opener)) opener.focus();
-    };
-  }, [drawer]);
-  const [mobilePane, setMobilePane] = useState<"terminal" | "files">(
-    "terminal",
-  );
   const [modal, setModal] = useState<
     "task" | "edit-task" | "attempt" | "palette" | null
   >(null);
@@ -270,7 +197,9 @@ export default function App() {
     generation: number;
     text: string;
   } | null>(null);
-  const [connectRequested, setConnectRequested] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  /** Raised when the first message should take the keyboard. */
+  const [startRequest, setStartRequest] = useState(0);
   const [remotePanel, setRemotePanel] = useState(false);
   const [sshPanel, setSSHPanel] = useState(false);
   const [teamPanel, setTeamPanel] = useState(false);
@@ -282,7 +211,6 @@ export default function App() {
   const focusTerminal = (sessionId: string) =>
     setFocusRequest(({ count }) => ({ sessionId, count: count + 1 }));
   const [backupDismissed, setBackupDismissed] = useState("");
-  const [showEnded, setShowEnded] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [reviewOverride, setReviewOverride] = useState<string | null>(null);
   const [reviewRefresh, setReviewRefresh] = useState(0);
@@ -356,12 +284,10 @@ export default function App() {
   }, [projects, projectId]);
   useEffect(() => store("project", projectId), [projectId]);
   useEffect(() => store("session", sessionId), [sessionId]);
-  useEffect(() => store("files", filesOpen ? "1" : "0"), [filesOpen]);
   useEffect(
     () => store("sidebar", sidebarCollapsed ? "collapsed" : "open"),
     [sidebarCollapsed],
   );
-  useEffect(() => store("board", boardMode), [boardMode]);
 
   const project = projects.find((p) => p.id === projectId);
   const hosts = snapshot.hosts || [];
@@ -381,13 +307,6 @@ export default function App() {
       orderSessions(snapshot.sessions.filter((s) => s.projectId === projectId)),
     [snapshot.sessions, projectId],
   );
-  const tabs = useMemo(() => {
-    const open = folderSessions.filter(isOpen);
-    const ended = folderSessions.filter((s) => !isOpen(s)).slice(0, 4);
-    const list = [...open, ...ended];
-    if (session && !list.includes(session)) list.push(session);
-    return list;
-  }, [folderSessions, session]);
   const tasks = snapshot.tasks.filter((t) => t.projectId === projectId);
   const attempts = snapshot.attempts.filter((a) => a.projectId === projectId);
   const attempt = session?.attemptId
@@ -410,16 +329,11 @@ export default function App() {
     () => orderSessions(snapshot.sessions),
     [snapshot.sessions],
   );
-  const needsYou = allSessions.filter(
-    (s) =>
-      s.status === "running" &&
-      (s.activity === "needs" || s.activity === "error"),
-  );
-  const openSessions = allSessions.filter(isOpen);
-  // Archived (hidden) ended sessions stay on the canvas's "Hidden & archived" list.
-  const endedSessions = allSessions
-    .filter((s) => !isOpen(s) && !s.canvasHidden)
-    .slice(0, 12);
+  // Whoever has waited longest is next.
+  const needsYou = allSessions
+    .filter((s) => isOpen(s) && inboxGroup(s) === "needs")
+    .sort((a, b) => sessionTime(a) - sessionTime(b));
+  const nextUp = needsYou.find((s) => s.id !== session?.id);
   const projectName = (id: string) =>
     snapshot.projects.find((p) => p.id === id)?.name || "Folder";
   const titleOf = (s: Session) =>
@@ -430,17 +344,6 @@ export default function App() {
       : core === "failed"
         ? "The workspace core stopped. Reopen the app."
         : "Reconnecting to the workspace…";
-  // What a one-click launch will use, shown on the Launchpad cards.
-  const launchProfile =
-    profilesAvailable() && !project?.hostId
-      ? profiles.profiles.find((p) => p.id === choices.profileId)
-      : undefined;
-  const launchChips: Partial<Record<Provider, string>> = {
-    claude: [launchProfile?.label, choices.models.claude.trim()]
-      .filter(Boolean)
-      .join(" · "),
-    codex: choices.models.codex.trim(),
-  };
   const disabledReason =
     coreReason ||
     (project?.hostId && projectHost?.state !== "connected"
@@ -456,7 +359,16 @@ export default function App() {
   const renaming = useRef("");
   renaming.current = renamingId;
   const visibleSession = useRef("");
-  visibleSession.current = view === "terminals" ? session?.id || "" : "";
+  const pageTabs = session ? sessionTabs : folderTabs;
+  const shown: Tab = pageTabs.includes(tab) ? tab : pageTabs[0]!;
+  const reviewing =
+    shown === "changes" || shown === "files" || shown === "worktrees";
+  visibleSession.current =
+    shown === "terminal" &&
+    !browsing &&
+    !(listOpen && window.matchMedia(NARROW).matches)
+      ? session?.id || ""
+      : "";
   // A notification can be clicked long after it appeared: it must see the
   // folder, session and unsaved edits of that moment.
   const openById = useRef((_id: string) => {});
@@ -464,6 +376,10 @@ export default function App() {
     const latest = snapshot.sessions.find((x) => x.id === id);
     if (latest) openSession(latest);
   };
+  const inboxHidden = useRef(false);
+  inboxHidden.current = window.matchMedia(NARROW).matches
+    ? !listOpen
+    : sidebarCollapsed;
   const dismissToast = (id: string) =>
     setToasts((current) => current.filter((t) => t.id !== id));
   useEffect(() => {
@@ -495,10 +411,7 @@ export default function App() {
             : "ended";
       if (!message) continue;
       const title = `${providerName(s.provider)} ${message}`;
-      const detail = `${projectName(s.projectId)} · ${sessionLocation(
-        s,
-        snapshot.projects.find((p) => p.id === s.projectId),
-      )}`;
+      const detail = `${titleOf(s)}, ${projectName(s.projectId)}`;
       const away = document.hidden || !document.hasFocus();
       if (
         away &&
@@ -513,7 +426,8 @@ export default function App() {
           };
         } catch {}
       }
-      if (away || visibleSession.current !== s.id) {
+      // The inbox already shows it, unless it is hidden or this is a phone page.
+      if (visibleSession.current !== s.id && inboxHidden.current) {
         const toast = {
           id: createId(),
           sessionId: s.id,
@@ -536,22 +450,30 @@ export default function App() {
   }, [needsYou.length]);
 
   // ---- Navigation
-  function chooseProject(id: string) {
-    if (id !== projectId && !canNavigate()) return false;
-    setDrawer(false);
+  /** Shows a folder's own page, on the part asked for. */
+  // Counts the user's moves, so something slow never pulls them back.
+  const moves = useRef(0);
+  function chooseProject(id: string, next: Tab = "start") {
+    if ((id !== projectId || (session && reviewTree)) && !canNavigate())
+      return false;
+    moves.current++;
     setBrowsing(false);
     setProblem(null);
     setFolderMenu(false);
+    setListOpen(false);
+    setSessionId("");
+    setTab(next);
+    setReviewOverride(null);
     if (id === projectId) return true;
     setProjectId(id);
     setTaskId("");
     setGit(null);
-    const first = orderSessions(
-      snapshot.sessions.filter((s) => s.projectId === id && isOpen(s)),
-    )[0];
-    setSessionId(first?.id || "");
-    setReviewOverride(null);
     return true;
+  }
+  /** Opens the start page, ready to type. */
+  function newSession() {
+    if (!project) return browse();
+    if (chooseProject(project.id)) setStartRequest((n) => n + 1);
   }
   function openSession(s: Session, draft?: string) {
     const sessionAttempt = s.attemptId
@@ -582,22 +504,31 @@ export default function App() {
     setHandoffDraft(
       draft ? { sessionId: s.id, generation: s.generation, text: draft } : null,
     );
+    moves.current++;
     setSessionId(s.id);
     focusTerminal(s.id);
     setBrowsing(false);
-    setView("terminals");
-    setMobilePane("terminal");
-    setDrawer(false);
+    setTab("terminal");
+    setListOpen(false);
   }
-  function switchView(next: View) {
-    if (next === view) return;
-    if (!canNavigate()) return;
-    setView(next);
-    setMobilePane("terminal");
+  /** The files stay open behind the other tabs, unsaved changes included. */
+  function selectTab(next: Tab) {
+    moves.current++;
+    setTab(next);
+    setListOpen(false);
+    if (next === "terminal" && session) focusTerminal(session.id);
+    if (next === "changes" || next === "files")
+      setReviewRefresh((value) => value + 1);
+  }
+  /** A folder's tab, from the menu or palette: leaves the session if needed. */
+  function showFolderTab(next: Tab) {
+    if (!project) return;
+    if (session && !sessionTabs.includes(next)) chooseProject(project.id, next);
+    else selectTab(next);
   }
   const browse = useCallback(() => {
     if (!canNavigate()) return;
-    setDrawer(false);
+    setListOpen(false);
     setFolderMenu(false);
     if (window.workspace.browseDirectory) setBrowsing(true);
   }, [canNavigate]);
@@ -612,21 +543,15 @@ export default function App() {
         setTaskId("");
         setGit(null);
         setReviewOverride(null);
-        setView("terminals");
-        setMobilePane("terminal");
-        setSessionId(
-          orderSessions(
-            snapshot.sessions.filter(
-              (s) => s.projectId === added.id && isOpen(s),
-            ),
-          )[0]?.id || "",
-        );
+        setTab("start");
+        setListOpen(false);
+        setSessionId("");
         await reload();
       } catch (e) {
         report(e);
       }
     },
-    [reload, report, snapshot.sessions],
+    [reload, report],
   );
   const systemPicker = useCallback(async () => {
     if (!canNavigate()) return;
@@ -643,8 +568,8 @@ export default function App() {
     provider: Provider,
     key: string,
     payload: Record<string, unknown>,
-    stay = false,
   ) {
+    const here = moves.current;
     setLaunching(provider);
     setProblem(null);
     try {
@@ -652,11 +577,12 @@ export default function App() {
         "terminal.open",
         { ...payload, idempotencyKey: key },
       );
-      setSessionId(result.session.id);
-      if (!stay) {
+      // Someone who moved on meanwhile finds it in the inbox instead.
+      if (here === moves.current) {
+        setSessionId(result.session.id);
         focusTerminal(result.session.id);
-        setView("terminals");
-        setMobilePane("terminal");
+        setTab("terminal");
+        setListOpen(false);
       }
       if (payload.prompt) {
         // Only the message that was just sent, and only in its own folder.
@@ -685,7 +611,7 @@ export default function App() {
       setLaunching(null);
     }
   }
-  async function launch(provider: Provider, stay = false) {
+  async function launch(provider: Provider) {
     if (!project) return;
     if ("Notification" in window && Notification.permission === "default")
       void Notification.requestPermission().catch(() => {});
@@ -697,7 +623,6 @@ export default function App() {
     // The Files panel follows the new session, so a different worktree would
     // drop the editor's unsaved changes.
     if (
-      !stay &&
       reviewOverride === null &&
       (choices.worktreePath || undefined) !== reviewTree &&
       !canNavigate()
@@ -724,12 +649,10 @@ export default function App() {
         profiles.profiles.some((p) => p.id === choices.profileId)
           ? { profileId: choices.profileId }
           : {}),
-      },
-      stay,
+      }
     );
   }
-  /** `stay` keeps the current view (the session board files the new card itself). */
-  function resume(s: Session, stay = false) {
+  function resume(s: Session) {
     return invokeLaunch(
       s.provider,
       createId(),
@@ -737,11 +660,10 @@ export default function App() {
         projectId: s.projectId,
         provider: s.provider,
         resumeSessionId: s.id,
-      },
-      stay,
+      }
     );
   }
-  function restart(s: Session, stay = false) {
+  function restart(s: Session) {
     const sessionProject = snapshot.projects.find((p) => p.id === s.projectId);
     const relative =
       sessionProject && s.cwd.startsWith(sessionProject.path + "/")
@@ -762,26 +684,8 @@ export default function App() {
             ? { path: relative }
             : {}),
         ...(s.model ? { model: s.model } : {}),
-      },
-      stay,
+      }
     );
-  }
-  async function addNote() {
-    if (!project) return undefined;
-    try {
-      const note = await window.workspace.invoke<{ id: string }>(
-        "note.create",
-        {
-          projectId: project.id,
-          title: "Note",
-          body: "",
-        },
-      );
-      return note.id;
-    } catch (e) {
-      report(e);
-      return undefined;
-    }
   }
   async function hideProject(target = project) {
     if (!target) return;
@@ -811,6 +715,7 @@ export default function App() {
   }, []);
 
   // ---- Keyboard
+  const menuRef = useRef<(action: MenuAction) => void>(() => {});
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -831,29 +736,37 @@ export default function App() {
       } else if (k === "o" && window.workspace.browseDirectory) {
         e.preventDefault();
         browse();
-      } else if (k === "n" && projectId) {
+      } else if (k === "n") {
         e.preventDefault();
-        newTask();
+        // Never away from a form that is being filled in.
+        if (!document.querySelector('[role="dialog"][aria-modal="true"]'))
+          menuRef.current("new-session");
+      } else if (k === "j") {
+        e.preventDefault();
+        menuRef.current("next-waiting");
       }
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [projectId, browse, newTask]);
+  }, [browse]);
   // ---- Application menu (desktop): the same actions as the shortcuts.
-  const menuRef = useRef<(action: MenuAction) => void>(() => {});
   menuRef.current = (action) => {
     if (action === "settings") setSettingsPanel(true);
     else if (action === "palette") setModal((m) => m ?? "palette");
     else if (action === "open-folder") browse();
     else if (action === "new-task" && projectId) newTask();
-    else if (action === "view-terminals" && projectId) switchView("terminals");
-    else if (action === "view-board" && projectId) switchView("board");
-    else if (action === "view-canvas" && projectId) switchView("canvas");
-    else if (action === "toggle-sidebar") toggleSidebar(!sidebarCollapsed);
-    else if (action === "toggle-files" && projectId) {
-      if (filesOpen) collapseFiles();
-      else setFilesOpen(true);
-    }
+    else if (action === "new-session") newSession();
+    else if (action === "next-waiting") {
+      if (nextUp) openSession(nextUp);
+    } else if (action === "toggle-sidebar") toggleSidebar(!sidebarCollapsed);
+    else if (!project) return;
+    else if (action === "view-terminal") {
+      const latest = session ?? folderSessions.find(isOpen);
+      if (latest) openSession(latest);
+    } else if (action === "view-changes") selectTab("changes");
+    else if (action === "view-files") selectTab("files");
+    else if (action === "view-tasks") showFolderTab("tasks");
+    else if (action === "view-notes") selectTab("notes");
   };
   useEffect(
     () => window.workspace.onMenu?.((action) => menuRef.current(action)),
@@ -873,20 +786,6 @@ export default function App() {
       window.removeEventListener("beforeunload", preventUnsavedClose);
   }, [editorDirty]);
 
-  const boardSwitch = (
-    <div className="board-mode" role="group" aria-label="Board shows">
-      {(["sessions", "tasks"] as const).map((mode) => (
-        <button
-          key={mode}
-          className={boardMode === mode ? "active" : ""}
-          aria-pressed={boardMode === mode}
-          onClick={() => setBoardMode(mode)}
-        >
-          {mode === "sessions" ? "Sessions" : "Tasks"}
-        </button>
-      ))}
-    </div>
-  );
   const showBrowser =
     !isRemoteBrowser &&
     !!window.workspace.browseDirectory &&
@@ -946,13 +845,7 @@ export default function App() {
       endedByUser.current.add(s.id);
       await endSession(s).catch(report);
     } else if (choice === "archive")
-      await window.workspace
-        .invoke("session.canvas", {
-          sessionId: s.id,
-          generation: s.generation,
-          hidden: true,
-        })
-        .catch(report);
+      await archiveSession(s, true);
   }
   async function folderMenuAt(event: React.MouseEvent, p: Project) {
     const menu = window.workspace.contextMenu;
@@ -972,509 +865,130 @@ export default function App() {
       void navigator.clipboard?.writeText(p.path).catch(() => {});
     else if (choice === "remove") void hideProject(p);
   }
-  const sidebarSession = (s: Session) => {
-    const sessionProject = snapshot.projects.find((p) => p.id === s.projectId);
-    if (renamingId === s.id)
-      return (
-        <form
-          key={s.id}
-          className="session-row renaming"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void renameSession(
-              s,
-              new FormData(event.currentTarget).get("title") as string,
-            );
-          }}
-        >
-          <ProviderGlyph provider={s.provider} />
-          <input
-            name="title"
-            aria-label={`Rename ${titleOf(s)}`}
-            defaultValue={titleOf(s)}
-            maxLength={120}
-            autoFocus
-            onFocus={(event) => event.currentTarget.select()}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                void renameSession(s, null);
-              }
-            }}
-            onBlur={(event) => void renameSession(s, event.currentTarget.value)}
-          />
-        </form>
-      );
-    return (
-      <button
-        key={s.id}
-        onContextMenu={(event) => void sessionMenu(event, s)}
-        className={
-          "session-row tone-" +
-          sessionState(s).tone +
-          (s.id === session?.id && view === "terminals" && !showBrowser
-            ? " selected"
-            : "")
-        }
-        aria-label={[
-          titleOf(s),
-          sessionProject?.name || "Folder",
-          sessionState(s).label,
-        ].join(", ")}
-        onClick={() => openSession(s)}
-      >
-        <ProviderGlyph provider={s.provider} />
-        <span className="session-row-text">
-          <strong>{titleOf(s)}</strong>
-          <small>
-            {sessionProject?.name || "Folder"}
-            {sessionLocation(s, sessionProject) === "/"
-              ? ""
-              : " / " + sessionLocation(s, sessionProject)}
-            {s.profileId ? " · " + profileLabel(s.profileId, profiles) : ""}
-          </small>
-        </span>
-        <StatusBadge session={s} compact />
-      </button>
-    );
-  };
+  const launchNotice = problem && project ? (
+    <LaunchNotice
+      hostLabel={projectHost?.label}
+      problem={problem}
+      target={target}
+      onDismiss={() => setProblem(null)}
+      onRetry={() =>
+        problem.retry
+          ? void invokeLaunch(
+              problem.provider,
+              problem.kind === "uncertain"
+                ? problem.retry.key
+                : createId(),
+              problem.retry.payload,
+            )
+          : void launch(problem.provider)
+      }
+      onCheckAgain={async () => {
+        await reload();
+        setProblem(null);
+        const fresh = await window.workspace
+          .invoke<Snapshot>("snapshot")
+          .catch(() => null);
+        const freshHost = fresh?.hosts?.find(
+          (h) => h.id === project.hostId,
+        );
+        const cap = (
+          project.hostId
+            ? freshHost?.capabilities
+            : fresh?.capabilities
+        )?.find((c) => c.name === problem.provider);
+        if (cap && !cap.available)
+          setProblem({ ...problem, message: cap.detail });
+      }}
+      onShell={() => void launch("shell")}
+      onRoot={() =>
+        setTargets((current) => ({ ...current, [project.id]: "" }))
+      }
+    />
+  ) : null;
+  async function archiveSession(s: Session, hidden: boolean) {
+    await window.workspace
+      .invoke("session.canvas", {
+        sessionId: s.id,
+        generation: s.generation,
+        hidden,
+      })
+      .catch(report);
+  }
+  const narrowBack = (
+    <button
+      className="back-button"
+      aria-label={
+        needsYou.length ? `Inbox, ${needsYou.length} need you` : "Inbox"
+      }
+      onClick={() => setListOpen(true)}
+    >
+      <ArrowLeft size={18} />
+      Inbox
+      {needsYou.length ? (
+        <span className="needs-count">{needsYou.length}</span>
+      ) : null}
+    </button>
+  );
+  const restoreInbox = sidebarCollapsed ? (
+    <button
+      ref={sidebarRestore}
+      className="icon-button desktop-only restore-inbox"
+      aria-label="Show inbox"
+      title="Show inbox"
+      onClick={() => toggleSidebar(false)}
+    >
+      <PanelLeft size={18} />
+      {needsYou.length ? <span className="needs-dot" /> : null}
+    </button>
+  ) : null;
+  const folderNotes = snapshot.notes.filter((n) => n.projectId === projectId);
+  const tabsBar = (
+    <Tabs
+      tabs={pageTabs}
+      current={shown}
+      counts={{
+        changes: git?.available ? git.changes : 0,
+        tasks: tasks.filter((t) => t.status !== "done").length,
+        notes: folderNotes.filter((n) => !n.archived).length,
+      }}
+      onSelect={selectTab}
+    />
+  );
+  const gitLabel = git?.available ? git.branch || "detached" : "";
   return (
     <div
       className={
         "app-shell " +
         (sidebarCollapsed ? "sidebar-collapsed " : "") +
-        (drawer ? "drawer-open " : "") +
-        (mobilePane === "files" && view === "terminals"
-          ? "mobile-files"
-          : "mobile-terminal")
+        (listOpen ? "show-inbox" : "show-page")
       }
     >
-      {drawer ? (
-        <button
-          className="drawer-scrim"
-          aria-label="Close folders and sessions"
-          onClick={() => setDrawer(false)}
-        />
-      ) : null}
-      <aside
-        ref={drawerPanel}
-        className="sidebar"
-        aria-label="Folders and sessions"
-      >
-        <div className="sidebar-head">
-          <BrandMark />
-          <div className="brand-name">
-            Agent Workspace
-            <small>
-              {isRemoteBrowser ? "Remote workspace" : "This computer"}
-            </small>
-          </div>
-          <button
-            ref={sidebarCollapse}
-            className="icon-button desktop-only"
-            aria-label="Collapse folders and sessions"
-            title="Collapse sidebar"
-            onClick={() => toggleSidebar(true)}
-          >
-            <PanelLeftClose size={17} />
-          </button>
-          <button
-            className="drawer-close icon-button"
-            aria-label="Close folders and sessions"
-            onClick={() => setDrawer(false)}
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <button
-          className="command-button"
-          aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}
-          onClick={() => setModal("palette")}
-        >
-          <Search size={14} />
-          <span>Search and commands</span>
-          <kbd aria-hidden="true">{modKey} K</kbd>
-        </button>
-        <section className="side-section" aria-labelledby="folders-heading">
-          <header>
-            <h2 id="folders-heading">Folders</h2>
-            {window.workspace.browseDirectory ? (
-              <button
-                className="icon-button"
-                aria-label="Open folder"
-                title={`Open a folder (${modKey} O)`}
-                onClick={browse}
-              >
-                <FolderPlus size={15} />
-              </button>
-            ) : null}
-          </header>
-          <nav className="folder-list" aria-label="Folders">
-            {projects.map((p) => {
-              const open = snapshot.sessions.filter(
-                (s) => s.projectId === p.id && isOpen(s),
-              );
-              const waiting = open.some((s) => s.activity === "needs");
-              return (
-                <button
-                  key={p.id}
-                  className={
-                    "folder-row" +
-                    (p.id === projectId && !showBrowser ? " selected" : "")
-                  }
-                  title={
-                    p.hostId ? `${hostOf(p)?.label || "SSH"}:${p.path}` : p.path
-                  }
-                  aria-label={[
-                    p.name,
-                    ...(p.hostId ? [`on ${hostOf(p)?.label || "SSH"}`] : []),
-                    ...(waiting ? ["needs you"] : []),
-                    ...(open.length
-                      ? [
-                          `${open.length} open ${open.length === 1 ? "session" : "sessions"}`,
-                        ]
-                      : []),
-                  ].join(", ")}
-                  onClick={() => chooseProject(p.id)}
-                  onContextMenu={(event) => void folderMenuAt(event, p)}
-                >
-                  {p.hostId ? <Server size={15} /> : <FolderOpen size={15} />}
-                  <span>{p.name}</span>
-                  {p.hostId ? (
-                    <span
-                      className="host-badge"
-                      title={`On SSH host ${hostOf(p)?.label || "removed host"}: ${hostStateLabel(hostOf(p)?.state || "disconnected")}`}
-                    >
-                      <span
-                        className={
-                          "ssh-dot " + (hostOf(p)?.state || "disconnected")
-                        }
-                        aria-hidden="true"
-                      />
-                      {hostOf(p)?.label || "SSH"}
-                    </span>
-                  ) : null}
-                  {waiting ? (
-                    <span
-                      className="needs-dot"
-                      title="A session needs you"
-                    ></span>
-                  ) : null}
-                  {open.length ? (
-                    <span className="count-pill">{open.length}</span>
-                  ) : null}
-                </button>
-              );
-            })}
-            {!projects.length ? (
-              isRemoteBrowser ? (
-                <p className="sidebar-empty">
-                  No folders are shared yet. The host owner registers folders on
-                  the host computer.
-                </p>
-              ) : (
-                <button className="folder-row add" onClick={browse}>
-                  <FolderPlus size={15} />
-                  <span>Open a folder</span>
-                </button>
-              )
-            ) : null}
-          </nav>
-        </section>
-        <section
-          className="side-section sessions-section"
-          aria-labelledby="sessions-heading"
-        >
-          <header>
-            <h2 id="sessions-heading">Sessions</h2>
-            {openSessions.length ? (
-              <span className="count-pill">{openSessions.length} open</span>
-            ) : null}
-          </header>
-          <div className="session-list">
-            {needsYou.length ? (
-              <>
-                <p className="group-label needs">
-                  <Bell size={11} /> Needs you
-                </p>
-                {needsYou.map(sidebarSession)}
-              </>
-            ) : null}
-            {openSessions.filter((s) => !needsYou.includes(s)).length ? (
-              <>
-                {needsYou.length ? <p className="group-label">Open</p> : null}
-                {openSessions
-                  .filter((s) => !needsYou.includes(s))
-                  .map(sidebarSession)}
-              </>
-            ) : null}
-            {!openSessions.length ? (
-              <p className="sidebar-empty">
-                Nothing running. Choose a folder, then Claude, Codex or Shell.
-              </p>
-            ) : null}
-            {endedSessions.length ? (
-              <>
-                <button
-                  className="group-toggle"
-                  aria-expanded={showEnded}
-                  onClick={() => setShowEnded((v) => !v)}
-                >
-                  <ChevronDown
-                    size={12}
-                    className={showEnded ? "" : "rotated"}
-                  />
-                  Ended · {endedSessions.length}
-                </button>
-                {showEnded ? endedSessions.map(sidebarSession) : null}
-              </>
-            ) : null}
-          </div>
-        </section>
-        <footer className="sidebar-foot">
-          <div className="connection" role="status">
-            <span
-              className={
-                "tiny-dot " +
-                (core === "failed" ? "red" : disabledReason ? "neutral" : "")
-              }
-            />
-            {isRemoteBrowser ? "Host" : "Local core"}
-            <span>
-              {disabledReason
-                ? core === "failed"
-                  ? "Stopped"
-                  : "Reconnecting"
-                : "Connected"}
-            </span>
-          </div>
-          {hosts.map((h) => (
-            <div
-              key={h.id}
-              className="host-connection"
-              role="status"
-              aria-label={`SSH host ${h.label}`}
-            >
-              <span className={"ssh-dot " + h.state} aria-hidden="true" />
-              {h.label}
-              <span>{hostStateLabel(h.state)}</span>
-            </div>
-          ))}
-          {snapshot.capabilities.some((c) => !c.available) ? (
-            <p className="capabilities" aria-label="Missing tools">
-              Not installed:{" "}
-              {snapshot.capabilities
-                .filter((c) => !c.available)
-                .map((c) => (
-                  <span key={c.name} title={c.detail}>
-                    {c.name}
-                  </span>
-                ))}
-            </p>
-          ) : null}
-          <button
-            className="icon-button foot-button"
-            onClick={() => setSettingsPanel(true)}
-            aria-label="Settings and connections"
-            title="Settings and connections"
-          >
-            <SettingsIcon size={16} />
-          </button>
-        </footer>
-      </aside>
+      <Inbox
+        snapshot={snapshot}
+        sessions={allSessions}
+        projects={projects}
+        hosts={hosts}
+        titleOf={titleOf}
+        selectedSession={showBrowser ? "" : session?.id || ""}
+        selectedFolder={showBrowser || session ? "" : projectId}
+        modKey={modKey}
+        connection={
+          core === "failed" ? "Stopped" : coreReason ? "Reconnecting…" : ""
+        }
+        onOpen={openSession}
+        onNew={newSession}
+        onSearch={() => setModal("palette")}
+        onSettings={() => setSettingsPanel(true)}
+        onFolder={(id) => chooseProject(id)}
+        onBrowse={window.workspace.browseDirectory ? browse : undefined}
+        onCollapse={() => toggleSidebar(true)}
+        collapseRef={sidebarCollapse}
+        onSessionMenu={(event, s) => void sessionMenu(event, s)}
+        onFolderMenu={(event, p) => void folderMenuAt(event, p)}
+        renamingId={renamingId}
+        onRename={(s, title) => void renameSession(s, title)}
+      />
       <main className="main">
-        <header className="topbar">
-          {sidebarCollapsed ? (
-            <button
-              ref={sidebarRestore}
-              className="icon-button desktop-only"
-              aria-label="Show folders and sessions"
-              title="Show sidebar"
-              onClick={() => toggleSidebar(false)}
-            >
-              <PanelLeft size={19} />
-            </button>
-          ) : null}
-          <button
-            className="mobile-menu icon-button"
-            aria-label="Open folders and sessions"
-            aria-expanded={drawer}
-            onClick={() => setDrawer(true)}
-          >
-            <Menu size={19} />
-            {needsYou.length ? <span className="needs-dot" /> : null}
-          </button>
-          <div className="topbar-title">
-            {showBrowser ? (
-              <h1>Open a folder</h1>
-            ) : project ? (
-              <>
-                <h1 title={project.path}>{project.name}</h1>
-                {projectHost ? (
-                  <span
-                    className="host-badge"
-                    title={`Runs on ${projectHost.label} (${projectHost.alias})`}
-                  >
-                    <span
-                      className={"ssh-dot " + projectHost.state}
-                      aria-hidden="true"
-                    />
-                    {projectHost.label}
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              <h1>Welcome</h1>
-            )}
-          </div>
-          {/* Launch controls share the toolbar row in every view: where new
-              sessions open, the New button and launch options. */}
-          {project && !showBrowser ? (
-            <LaunchBar
-              project={project}
-              target={target}
-              onTarget={(path) =>
-                setTargets((current) => ({ ...current, [project.id]: path }))
-              }
-              capabilities={projectCapabilities}
-              choices={choices}
-              onChoices={(next) => {
-                setDefaults({ models: next.models, profileId: next.profileId });
-                setDraft(project.id, {
-                  prompt: next.prompt,
-                  worktreePath: next.worktreePath,
-                });
-                try {
-                  localStorage.setItem(
-                    "workspace.launch.models",
-                    JSON.stringify(next.models),
-                  );
-                } catch {}
-              }}
-              onLaunch={(provider) => void launch(provider, view === "canvas")}
-              launching={launching}
-              disabledReason={disabledReason}
-              git={git}
-              onManageProfiles={() => setProfilesPanel(true)}
-            />
-          ) : (
-            <div className="topbar-spacer" />
-          )}
-          {project && !showBrowser ? (
-            <nav className="view-switch" aria-label="Views">
-              <button
-                className={view === "terminals" ? "active" : ""}
-                aria-pressed={view === "terminals"}
-                onClick={() => switchView("terminals")}
-              >
-                <SquareTerminal size={14} />
-                Terminals
-              </button>
-              <button
-                className={view === "board" ? "active" : ""}
-                aria-pressed={view === "board"}
-                onClick={() => switchView("board")}
-              >
-                <LayoutGrid size={14} />
-                Board
-              </button>
-              <button
-                className={view === "canvas" ? "active" : ""}
-                aria-pressed={view === "canvas"}
-                onClick={() => switchView("canvas")}
-              >
-                <Network size={14} />
-                Canvas
-              </button>
-            </nav>
-          ) : null}
-          <div className="topbar-actions">
-            {showBrowser && project ? (
-              <button
-                className="button ghost small"
-                onClick={() => setBrowsing(false)}
-              >
-                Back to {project.name}
-              </button>
-            ) : null}
-            {project && !showBrowser && view === "terminals" ? (
-              <button
-                ref={filesToggle}
-                className="icon-button desktop-only"
-                aria-label="Toggle files panel"
-                aria-pressed={filesOpen}
-                title={filesOpen ? "Collapse files panel" : "Show files panel"}
-                onClick={() =>
-                  filesOpen ? collapseFiles() : setFilesOpen(true)
-                }
-              >
-                {filesOpen ? (
-                  <PanelRightClose size={17} />
-                ) : (
-                  <PanelRight size={17} />
-                )}
-              </button>
-            ) : null}
-            <button
-              className="icon-button desktop-only"
-              aria-label="Appearance settings"
-              title="Appearance: Light, Dark or System"
-              onClick={() => setSettingsPanel(true)}
-            >
-              <SunMoon size={17} />
-            </button>
-            {project && !showBrowser ? (
-              <div className="menu-anchor">
-                <button
-                  className="icon-button"
-                  aria-label="Folder actions"
-                  aria-haspopup="menu"
-                  aria-expanded={folderMenu}
-                  onClick={() => setFolderMenu((open) => !open)}
-                >
-                  <Ellipsis size={17} />
-                </button>
-                {folderMenu ? (
-                  <div
-                    ref={folderMenuPanel}
-                    className="popover menu"
-                    role="menu"
-                    aria-label="Folder actions"
-                  >
-                    <button
-                      role="menuitem"
-                      onClick={() => {
-                        setFolderMenu(false);
-                        void navigator.clipboard
-                          ?.writeText(project.path)
-                          .catch(() => {});
-                      }}
-                    >
-                      Copy folder path
-                    </button>
-                    <button
-                      role="menuitem"
-                      onClick={() => {
-                        setFolderMenu(false);
-                        newTask();
-                      }}
-                    >
-                      New task
-                    </button>
-                    {window.workspace.browseDirectory ? (
-                      <button
-                        role="menuitem"
-                        onClick={() => void hideProject(project)}
-                      >
-                        Remove from list…
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        </header>
         {error ? (
           <div className="error-banner" role="alert">
             <span>{error}</span>
@@ -1496,223 +1010,278 @@ export default function App() {
           </div>
         ) : null}
         {showBrowser ? (
-          <div className="browser-with-setup">
-            {/* Until the core has answered, nothing is known about the tools. */}
-            {coreReason || !snapshot.capabilities.length ? (
-              <p className="core-waiting" role="status">
-                {coreReason || "Starting the workspace…"}
-              </p>
-            ) : !snapshot.projects.length ||
-              snapshot.capabilities.some(
-                (c) => c.name === "tmux" && !c.available,
-              ) ? (
-              <FirstRunChecklist
-                capabilities={snapshot.capabilities}
-                onCheckAgain={reload}
+          <>
+            <header className="page-head bare">
+              <div className="page-row">
+                {restoreInbox}
+                {narrowBack}
+                <span className="page-spacer" />
+                {project ? (
+                  <button
+                    className="button"
+                    onClick={() => setBrowsing(false)}
+                  >
+                    Back to {session ? titleOf(session) : project.name}
+                  </button>
+                ) : null}
+              </div>
+            </header>
+            <div className="browser-with-setup">
+              {/* Until the core has answered, nothing is known about the tools. */}
+              {coreReason || !snapshot.capabilities.length ? (
+                <p className="core-waiting" role="status">
+                  {coreReason || "Starting the workspace…"}
+                </p>
+              ) : !snapshot.projects.length ||
+                snapshot.capabilities.some(
+                  (c) => c.name === "tmux" && !c.available,
+                ) ? (
+                <FirstRunChecklist
+                  capabilities={snapshot.capabilities}
+                  onCheckAgain={reload}
+                />
+              ) : null}
+              <FolderBrowser
+                projects={snapshot.projects}
+                sessions={snapshot.sessions}
+                onOpenFolder={openFolder}
+                onSelectProject={chooseProject}
+                onSystemPicker={() => void systemPicker()}
               />
-            ) : null}
-            <FolderBrowser
-              projects={snapshot.projects}
-              sessions={snapshot.sessions}
-              onOpenFolder={openFolder}
-              onSelectProject={chooseProject}
-              onSystemPicker={() => void systemPicker()}
-            />
-          </div>
+            </div>
+          </>
         ) : !project ? (
-          <div className="empty-state">
-            <BrandMark size={44} />
-            <h2>No folders are shared with this browser yet</h2>
-            <p>
-              Folders live on the host computer. Open the folder in the desktop
-              app there, then turn Remote access off and on again. Or start the
-              server with <code>--project /path/to/folder</code>.
-            </p>
-          </div>
+          <>
+            <header className="page-head bare">
+              <div className="page-row">
+                {restoreInbox}
+                {narrowBack}
+              </div>
+            </header>
+            <div className="empty-state">
+              <BrandMark size={44} />
+              <h2>No folders are shared with this browser yet</h2>
+              <p>
+                Folders live on the host computer. Open the folder in the
+                desktop app there, then turn Remote access off and on again. Or
+                start the server with <code>--project /path/to/folder</code>.
+              </p>
+            </div>
+          </>
         ) : (
           <div className="workspace">
-            {problem ? (
-              <LaunchNotice
-                hostLabel={projectHost?.label}
-                problem={problem}
-                target={target}
-                onDismiss={() => setProblem(null)}
-                onRetry={() =>
-                  problem.retry
-                    ? void invokeLaunch(
-                        problem.provider,
-                        problem.kind === "uncertain"
-                          ? problem.retry.key
-                          : createId(),
-                        problem.retry.payload,
-                      )
-                    : void launch(problem.provider)
-                }
-                onCheckAgain={async () => {
-                  await reload();
-                  setProblem(null);
-                  const fresh = await window.workspace
-                    .invoke<Snapshot>("snapshot")
-                    .catch(() => null);
-                  const freshHost = fresh?.hosts?.find(
-                    (h) => h.id === project.hostId,
-                  );
-                  const cap = (
-                    project.hostId
-                      ? freshHost?.capabilities
-                      : fresh?.capabilities
-                  )?.find((c) => c.name === problem.provider);
-                  if (cap && !cap.available)
-                    setProblem({ ...problem, message: cap.detail });
-                }}
-                onShell={() => void launch("shell")}
-                onRoot={() =>
-                  setTargets((current) => ({ ...current, [project.id]: "" }))
-                }
-              />
-            ) : null}
-            <div
-              className={
-                "workspace-body" +
-                (view === "terminals" && filesOpen ? " with-files" : "")
-              }
-            >
-              <div
-                className="stage"
-                inert={!!launching}
-                aria-busy={!!launching}
-              >
-                <ErrorBoundary area="This view" resetKey={view + projectId}>
-                  {view === "terminals" ? (
+            {session ? (
+              <ErrorBoundary area="This session" resetKey={session.id}>
+                <SessionView
+                  key={session.id}
+                  focusRequest={
+                    focusRequest.sessionId === session.id
+                      ? focusRequest.count
+                      : 0
+                  }
+                  session={session}
+                  project={project}
+                  host={projectHost?.label}
+                  branch={gitLabel}
+                  title={titleOf(session)}
+                  terminalShown={shown === "terminal"}
+                  before={
                     <>
-                      {tabs.length ? (
-                        <div
-                          className="session-tabs"
-                          aria-label="Sessions in this folder"
-                        >
-                          {tabs.map((s) => (
+                      {restoreInbox}
+                      {narrowBack}
+                    </>
+                  }
+                  tabs={tabsBar}
+                  notice={launchNotice}
+                  busy={!!launching}
+                  next={nextUp ? titleOf(nextUp) : ""}
+                  onNext={() => nextUp && openSession(nextUp)}
+                  onFolder={() => chooseProject(project.id)}
+                  onAskForChanges={
+                    shown === "changes" ? () => selectTab("terminal") : undefined
+                  }
+                  onResume={(s) => void resume(s)}
+                  onRestart={(s) => void restart(s)}
+                  onArchive={(s, hidden) => void archiveSession(s, hidden)}
+                  onEnded={(s) => endedByUser.current.add(s.id)}
+                  report={report}
+                  sessions={snapshot.sessions}
+                  titleOf={titleOf}
+                  onOpen={openSession}
+                  handoffDraft={
+                    handoffDraft?.sessionId === session.id &&
+                    handoffDraft.generation === session.generation
+                      ? handoffDraft.text
+                      : undefined
+                  }
+                  clearHandoff={() => setHandoffDraft(null)}
+                />
+              </ErrorBoundary>
+            ) : (
+              <>
+                <header className="page-head">
+                  <div className="page-row">
+                    {restoreInbox}
+                    {narrowBack}
+                    <div className="page-identity">
+                      <h1 title={project.path}>{project.name}</h1>
+                      <p className="page-meta">
+                        {projectHost ? (
+                          <span
+                            title={`Runs on ${projectHost.label} (${projectHost.alias})`}
+                          >
+                            <span
+                              className={"ssh-dot " + projectHost.state}
+                              aria-hidden="true"
+                            />
+                            {projectHost.label}
+                          </span>
+                        ) : null}
+                        {gitLabel ? (
+                          <span className="page-branch">
+                            <GitBranch size={13} />
+                            {gitLabel}
+                          </span>
+                        ) : git ? (
+                          <span title={git.message}>Not a Git repository</span>
+                        ) : null}
+                        {reviewTree ? (
+                          <span>
+                            Showing a worktree.{" "}
                             <button
-                              key={s.id}
-                              className={
-                                "session-tab tone-" +
-                                sessionState(s).tone +
-                                (s.id === session?.id ? " active" : "")
-                              }
-                              aria-pressed={s.id === session?.id}
-                              aria-label={[
-                                titleOf(s),
-                                ...(sessionLocation(s, project) !== "/"
-                                  ? [sessionLocation(s, project)]
-                                  : []),
-                                sessionState(s).label,
-                              ].join(", ")}
-                              title={`${providerName(s.provider)} · ${s.cwd}`}
-                              onClick={() => openSession(s)}
+                              className="text-button"
+                              onClick={() => {
+                                if (canNavigate()) setReviewOverride(null);
+                              }}
                             >
-                              <ProviderGlyph provider={s.provider} size={13} />
-                              <span>
-                                {titleOf(s)}
-                                {sessionLocation(s, project) !== "/" ? (
-                                  <em>{sessionLocation(s, project)}</em>
-                                ) : null}
-                              </span>
-                              <StatusBadge session={s} compact />
+                              Back to the main folder
                             </button>
-                          ))}
+                          </span>
+                        ) : (
+                          <span className="page-path">{project.path}</span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="menu-anchor">
+                      <button
+                        className="button icon-only"
+                        aria-label="Folder actions"
+                        aria-haspopup="menu"
+                        aria-expanded={folderMenu}
+                        onClick={() => setFolderMenu((open) => !open)}
+                      >
+                        <Ellipsis size={17} />
+                      </button>
+                      {folderMenu ? (
+                        <div
+                          ref={folderMenuPanel}
+                          className="popover menu"
+                          role="menu"
+                          aria-label="Folder actions"
+                        >
                           <button
-                            className={
-                              "session-tab new-tab" +
-                              (!session ? " active" : "")
-                            }
-                            aria-label="New session"
-                            title="Start another session"
+                            role="menuitem"
                             onClick={() => {
-                              // The Files panel follows a worktree session; leaving
-                              // it would drop the editor's unsaved changes.
-                              if (
-                                reviewOverride === null &&
-                                reviewTree &&
-                                !canNavigate()
-                              )
-                                return;
-                              setSessionId("");
+                              setFolderMenu(false);
+                              void navigator.clipboard
+                                ?.writeText(project.path)
+                                .catch(() => {});
                             }}
                           >
-                            <Plus size={14} />
+                            Copy folder path
                           </button>
+                          <button
+                            role="menuitem"
+                            onClick={() => {
+                              setFolderMenu(false);
+                              newTask();
+                            }}
+                          >
+                            New task
+                          </button>
+                          {window.workspace.browseDirectory ? (
+                            <button
+                              role="menuitem"
+                              onClick={() => void hideProject(project)}
+                            >
+                              Remove from list…
+                            </button>
+                          ) : null}
                         </div>
                       ) : null}
-                      {session ? (
-                        <SessionView
-                          key={session.id}
-                          focusRequest={
-                            focusRequest.sessionId === session.id
-                              ? focusRequest.count
-                              : 0
-                          }
-                          session={session}
-                          project={project}
-                          title={titleOf(session)}
-                          onResume={(s) => void resume(s)}
-                          onRestart={(s) => void restart(s)}
-                          onEnded={(s) => endedByUser.current.add(s.id)}
-                          report={report}
-                          sessions={snapshot.sessions}
-                          titleOf={titleOf}
-                          onOpen={openSession}
-                          handoffDraft={
-                            handoffDraft?.sessionId === session.id &&
-                            handoffDraft.generation === session.generation
-                              ? handoffDraft.text
-                              : undefined
-                          }
-                          clearHandoff={() => setHandoffDraft(null)}
-                        />
-                      ) : (
-                        <Launchpad
-                          project={project}
-                          host={projectHost}
-                          onOpenHosts={() => setSSHPanel(true)}
-                          target={target}
-                          worktree={choices.worktreePath}
-                          chips={launchChips}
-                          firstMessage={choices.prompt.trim()}
-                          capabilities={projectCapabilities}
-                          launching={launching}
-                          disabledReason={disabledReason}
-                          onLaunch={(provider) => void launch(provider)}
-                          recent={folderSessions
-                            .filter((s) => !isOpen(s))
-                            .slice(0, 4)}
-                          titleOf={titleOf}
-                          onOpen={openSession}
-                          onResume={(s) => void resume(s)}
-                        />
-                      )}
-                    </>
-                  ) : null}
-                  {view === "board" && boardMode === "sessions" ? (
-                    <SessionBoard
+                    </div>
+                  </div>
+                  {tabsBar}
+                </header>
+                {launchNotice}
+              </>
+            )}
+            {/* Read-only parts redraw per tab; the terminal and the file
+                panel stay mounted so nothing typed in them is lost. */}
+            {!reviewing && shown !== "terminal" ? (
+              <div className="page-body" inert={!!launching}>
+                <ErrorBoundary area="This view" resetKey={shown + projectId}>
+                  {shown === "start" ? (
+                    <StartPanel
                       key={projectId}
                       project={project}
-                      sessions={folderSessions}
-                      boards={snapshot.boardLanes || []}
+                      projects={projects}
+                      onProject={(id) => {
+                        const { prompt } = choices;
+                        if (!chooseProject(id)) return;
+                        if (!prompt) return;
+                        setDraft(project.id, { prompt: "" });
+                        setDraft(id, { prompt });
+                      }}
+                      target={target}
+                      onTarget={(path) =>
+                        setTargets((current) => ({
+                          ...current,
+                          [project.id]: path,
+                        }))
+                      }
                       capabilities={projectCapabilities}
-                      disabledReason={disabledReason}
+                      choices={choices}
+                      onChoices={(next) => {
+                        setDefaults({
+                          models: next.models,
+                          profileId: next.profileId,
+                        });
+                        setDraft(project.id, {
+                          prompt: next.prompt,
+                          worktreePath: next.worktreePath,
+                        });
+                        try {
+                          localStorage.setItem(
+                            "workspace.launch.models",
+                            JSON.stringify(next.models),
+                          );
+                        } catch {}
+                      }}
+                      onLaunch={(provider) => void launch(provider)}
                       launching={launching}
+                      disabledReason={disabledReason}
+                      onManageProfiles={() => setProfilesPanel(true)}
+                      offline={
+                        project.hostId && projectHost?.state !== "connected" ? (
+                          <HostOfflineNotice
+                            host={projectHost}
+                            onOpenHosts={() => setSSHPanel(true)}
+                          />
+                        ) : undefined
+                      }
+                      recent={folderSessions
+                        .filter((s) => !isOpen(s) && !s.canvasHidden)
+                        .slice(0, 6)}
                       titleOf={titleOf}
-                      onLaunch={(provider) => launch(provider, true)}
-                      onResume={(s) => resume(s, true)}
-                      onRestart={(s) => restart(s, true)}
-                      onEnded={(s) => endedByUser.current.add(s.id)}
-                      report={report}
-                      modeSwitch={boardSwitch}
+                      onOpen={openSession}
+                      onResume={(s) => void resume(s)}
+                      focusRequest={startRequest}
                     />
                   ) : null}
-                  {view === "board" && boardMode === "tasks" ? (
+                  {shown === "tasks" ? (
                     <Board
-                      modeSwitch={boardSwitch}
-                      projectId={project?.hostId ? undefined : project?.id}
+                      projectId={project.hostId ? undefined : project.id}
                       tasks={tasks}
                       attempts={attempts}
                       sessions={snapshot.sessions}
@@ -1734,150 +1303,71 @@ export default function App() {
                       report={report}
                     />
                   ) : null}
-                  {view === "canvas" ? (
-                    <div className="canvas-area">
-                      <CanvasView
-                        key={projectId}
-                        onAddNote={() => void addNote()}
-                        projectId={projectId}
-                        titleOf={titleOf}
-                        onOpenSession={openSession}
-                        connectRequested={connectRequested}
-                        onConnectHandled={() => setConnectRequested(false)}
-                        attempts={attempts}
-                        sessions={snapshot.sessions.filter(
-                          (s) => s.projectId === projectId,
-                        )}
-                        notes={snapshot.notes.filter(
-                          (n) => n.projectId === projectId,
-                        )}
-                        layout={snapshot.layouts.find(
-                          (l) => l.projectId === projectId,
-                        )}
-                        report={report}
-                        onCreate={async (kind) => {
-                          if (kind === "note") return addNote();
-                          const created = await launch(kind, true);
-                          return created
-                            ? created.attemptId || created.id
-                            : undefined;
-                        }}
-                      />
-                    </div>
+                  {shown === "notes" ? (
+                    <Notes
+                      key={projectId}
+                      projectId={projectId}
+                      projectName={project.name}
+                      notes={folderNotes}
+                      report={report}
+                    />
                   ) : null}
                 </ErrorBoundary>
               </div>
-              {view === "terminals" ? (
-                <ErrorBoundary
-                  area="Files"
-                  resetKey={projectId + (reviewTree || "")}
-                >
-                  <ReviewPanel
-                    key={projectId + (reviewTree || "")}
-                    collapsed={!filesOpen}
-                    onCollapse={collapseFiles}
-                    project={project}
-                    worktreePath={reviewTree}
-                    report={report}
-                    onDirtyChange={setEditorDirty}
-                    refreshRevision={reviewRefresh}
-                    directory={
-                      reviewTree ? undefined : (browsed[projectId] ?? target)
-                    }
-                    onDirectoryChange={
-                      reviewTree
-                        ? undefined
-                        : (path) =>
-                            setBrowsed((current) => ({
-                              ...current,
-                              [project.id]: path,
-                            }))
-                    }
-                    launchDirectory={target}
-                    onLaunchDirectory={(path) =>
-                      setTargets((current) => ({
-                        ...current,
-                        [project.id]: path,
-                      }))
-                    }
-                    activity={folderActivity}
-                    onOpenWorktree={(tree, provider) => {
-                      if (!canNavigate()) return;
-                      const location =
-                        tree.path === project.path ? "" : tree.path;
-                      setReviewOverride(location);
-                      setDraft(project.id, { worktreePath: location });
-                      if (provider)
-                        void invokeLaunch(provider, createId(), {
-                          projectId: project.id,
-                          provider,
-                          ...(location ? { worktreePath: location } : {}),
-                          ...(provider === "claude" &&
-                          !project.hostId &&
-                          choices.profileId
-                            ? { profileId: choices.profileId }
-                            : {}),
-                        });
-                    }}
-                    onSummary={setGit}
-                  />
-                </ErrorBoundary>
-              ) : null}
-            </div>
+            ) : null}
+            <ErrorBoundary
+              area="Files"
+              resetKey={projectId + (reviewTree || "")}
+            >
+              <ReviewPanel
+                key={projectId + (reviewTree || "")}
+                tab={reviewing ? shown : null}
+                project={project}
+                worktreePath={reviewTree}
+                report={report}
+                onDirtyChange={setEditorDirty}
+                refreshRevision={reviewRefresh}
+                directory={
+                  reviewTree ? undefined : (browsed[projectId] ?? target)
+                }
+                onDirectoryChange={
+                  reviewTree
+                    ? undefined
+                    : (path) =>
+                        setBrowsed((current) => ({
+                          ...current,
+                          [project.id]: path,
+                        }))
+                }
+                launchDirectory={target}
+                onLaunchDirectory={(path) =>
+                  setTargets((current) => ({ ...current, [project.id]: path }))
+                }
+                activity={folderActivity}
+                onOpenWorktree={(tree, provider) => {
+                  if (!canNavigate()) return;
+                  const location = tree.path === project.path ? "" : tree.path;
+                  setReviewOverride(location || null);
+                  setDraft(project.id, { worktreePath: location });
+                  if (provider)
+                    void invokeLaunch(provider, createId(), {
+                      projectId: project.id,
+                      provider,
+                      ...(location ? { worktreePath: location } : {}),
+                      ...(provider === "claude" &&
+                      !project.hostId &&
+                      choices.profileId
+                        ? { profileId: choices.profileId }
+                        : {}),
+                    });
+                  else setTab("files");
+                }}
+                onSummary={setGit}
+              />
+            </ErrorBoundary>
           </div>
         )}
       </main>
-      <nav className="mobile-navigation" aria-label="Workspace navigation">
-        <button onClick={() => setDrawer(true)}>
-          <FolderOpen size={18} />
-          <span>Folders</span>
-          {needsYou.length ? <span className="needs-dot" /> : null}
-        </button>
-        <button
-          className={
-            view === "terminals" && mobilePane === "terminal" ? "active" : ""
-          }
-          onClick={() => {
-            if (view === "terminals" || canNavigate()) {
-              setView("terminals");
-              setMobilePane("terminal");
-            }
-          }}
-        >
-          <SquareTerminal size={18} />
-          <span>Terminal</span>
-        </button>
-        <button
-          ref={mobileFiles}
-          className={
-            view === "terminals" && mobilePane === "files" ? "active" : ""
-          }
-          onClick={() => {
-            if (view === "terminals" || canNavigate()) {
-              setView("terminals");
-              setMobilePane("files");
-              setReviewRefresh((value) => value + 1);
-            }
-          }}
-        >
-          <Files size={18} />
-          <span>Files</span>
-        </button>
-        <button
-          className={view === "board" ? "active" : ""}
-          onClick={() => switchView("board")}
-        >
-          <LayoutGrid size={18} />
-          <span>Board</span>
-        </button>
-        <button
-          className={view === "canvas" ? "active" : ""}
-          onClick={() => switchView("canvas")}
-        >
-          <Network size={18} />
-          <span>Canvas</span>
-        </button>
-      </nav>
       {toasts.length ? (
         <div className="toasts" aria-live="polite">
           {toasts.map((toast) => (
@@ -1961,6 +1451,17 @@ export default function App() {
         </>
       ) : null}
       {assistAvailable() && !isRemoteBrowser ? <AssistSettings /> : null}
+      {connecting ? (
+        <ConnectAgents
+          sessions={snapshot.sessions.filter((s) => s.projectId === projectId)}
+          titleOf={titleOf}
+          onClose={() => setConnecting(false)}
+          onOpenSession={(s, draft) => {
+            setConnecting(false);
+            openSession(s, draft);
+          }}
+        />
+      ) : null}
       {profilesPanel ? (
         <ProfilesPanel
           project={project}
@@ -1990,8 +1491,9 @@ export default function App() {
             setProjectId(added.id);
             setTaskId("");
             setGit(null);
-            setView("terminals");
-            setMobilePane("terminal");
+            setTab("start");
+            setListOpen(false);
+            setReviewOverride(null);
             setSessionId("");
           }}
         />
@@ -2005,10 +1507,8 @@ export default function App() {
           created={(id) => {
             setTaskId(id);
             setModal(null);
-            // The task is saved either way; only the view switch waits on the editor.
-            if (!canNavigate()) return;
-            setView("board");
-            setBoardMode("tasks");
+            // The task is saved either way; leaving the session may ask first.
+            chooseProject(project.id, "tasks");
           }}
         />
       ) : null}
@@ -2027,17 +1527,115 @@ export default function App() {
         <Palette
           close={() => setModal(null)}
           items={[
+            ...(project
+              ? [
+                  {
+                    id: "new",
+                    label: "New session…",
+                    hint: `${modKey} N`,
+                    run: newSession,
+                  },
+                  ...(nextUp
+                    ? [
+                        {
+                          id: "next",
+                          label: `Next that needs you: ${titleOf(nextUp)}`,
+                          hint: `${modKey} J`,
+                          run: () => openSession(nextUp),
+                        },
+                      ]
+                    : []),
+                ]
+              : []),
+            ...(window.workspace.browseDirectory
+              ? [
+                  {
+                    id: "open",
+                    label: "Open folder…",
+                    hint: `${modKey} O`,
+                    run: browse,
+                  },
+                ]
+              : []),
+            ...(project
+              ? providers.map((p) => ({
+                  id: "launch-" + p,
+                  label: `New ${providerName(p)} in ${[project.name, target].filter(Boolean).join("/")}`,
+                  run: () => void launch(p),
+                }))
+              : []),
+            ...(project
+              ? [
+                  {
+                    id: "view-changes",
+                    label: "Show changes",
+                    keywords: "git diff review commit",
+                    run: () => selectTab("changes"),
+                  },
+                  {
+                    id: "view-files",
+                    label: "Show files",
+                    run: () => selectTab("files"),
+                  },
+                  {
+                    id: "view-tasks",
+                    label: `Show tasks in ${project.name}`,
+                    keywords: "board",
+                    run: () => showFolderTab("tasks"),
+                  },
+                  {
+                    id: "view-worktrees",
+                    label: `Show worktrees in ${project.name}`,
+                    keywords: "branch git",
+                    run: () => showFolderTab("worktrees"),
+                  },
+                  {
+                    id: "view-notes",
+                    label: `Show notes in ${project.name}`,
+                    run: () => selectTab("notes"),
+                  },
+                  {
+                    id: "task",
+                    label: "Create task",
+                    run: () => newTask(),
+                  },
+                ]
+              : []),
+            ...projects.map((p) => ({
+              id: "folder-" + p.id,
+              label: p.name,
+              hint: "Folder",
+              run: () => chooseProject(p.id),
+            })),
+            ...allSessions.slice(0, 30).map((s) => ({
+              id: "session-" + s.id,
+              label: `${titleOf(s)}, ${projectName(s.projectId)}/${sessionLocation(
+                s,
+                snapshot.projects.find((p) => p.id === s.projectId),
+              )}`,
+              hint: sessionState(s).label,
+              run: () => openSession(s),
+            })),
+            ...tasks.map((t) => ({
+              id: "task-" + t.id,
+              label: t.title,
+              hint: statusLabel(t.status) || "Task",
+              run: () => {
+                setTaskId(t.id);
+                showFolderTab("tasks");
+              },
+            })),
             {
               id: "appearance",
-              label: "Appearance · Light / white mode, Dark or System",
-              keywords: "theme colour color",
+              label: "Appearance: light, dark or system",
+              keywords: "theme colour color white mode",
               run: () => setSettingsPanel(true),
             },
             {
               id: "sidebar",
               label: sidebarCollapsed
-                ? "Show folders and sessions"
-                : "Collapse folders and sessions",
+                ? "Show inbox"
+                : "Hide inbox",
               run: () => toggleSidebar(!sidebarCollapsed),
             },
             {
@@ -2050,12 +1648,9 @@ export default function App() {
               ? [
                   {
                     id: "connect",
-                    label: "Connect agents · share context on Canvas",
-                    keywords: "transcript handoff link",
-                    run: () => {
-                      switchView("canvas");
-                      setConnectRequested(true);
-                    },
+                    label: "Connect agents, share a conversation",
+                    keywords: "transcript handoff link context",
+                    run: () => setConnecting(true),
                   },
                 ]
               : []),
@@ -2063,7 +1658,7 @@ export default function App() {
               ? [
                   {
                     id: "voice",
-                    label: "Voice dictation settings · microphone",
+                    label: "Voice dictation and microphone settings",
                     keywords: "speech typing mic",
                     run: () => openDictationSettings(),
                   },
@@ -2093,7 +1688,7 @@ export default function App() {
               ? [
                   {
                     id: "phone",
-                    label: "Connect phone · remote access",
+                    label: "Connect a phone, remote access",
                     keywords: "pair pairing qr mobile browser",
                     run: () => setRemotePanel(true),
                   },
@@ -2119,217 +1714,8 @@ export default function App() {
                   },
                 ]
               : []),
-            ...(window.workspace.browseDirectory
-              ? [
-                  {
-                    id: "open",
-                    label: "Open folder…",
-                    hint: `${modKey} O`,
-                    run: browse,
-                  },
-                ]
-              : []),
-            ...(project
-              ? providers.map((p) => ({
-                  id: "launch-" + p,
-                  label: `New ${providerName(p)} in ${[project.name, target].filter(Boolean).join("/")}`,
-                  run: () => void launch(p),
-                }))
-              : []),
-            ...(project
-              ? [
-                  {
-                    id: "view-terminals",
-                    label: "Show terminals",
-                    run: () => switchView("terminals"),
-                  },
-                  {
-                    id: "view-board",
-                    label: "Show board",
-                    run: () => switchView("board"),
-                  },
-                  {
-                    id: "view-canvas",
-                    label: "Show canvas",
-                    run: () => switchView("canvas"),
-                  },
-                  {
-                    id: "task",
-                    label: "Create task",
-                    hint: `${modKey} N`,
-                    run: () => newTask(),
-                  },
-                  {
-                    id: "note",
-                    label: "Add canvas note",
-                    run: () => {
-                      switchView("canvas");
-                      void addNote();
-                    },
-                  },
-                ]
-              : []),
-            ...projects.map((p) => ({
-              id: "folder-" + p.id,
-              label: p.name,
-              hint: "Folder",
-              run: () => chooseProject(p.id),
-            })),
-            ...allSessions.slice(0, 30).map((s) => ({
-              id: "session-" + s.id,
-              label: `${titleOf(s)} · ${projectName(s.projectId)}/${sessionLocation(
-                s,
-                snapshot.projects.find((p) => p.id === s.projectId),
-              )}`,
-              hint: sessionState(s).label,
-              run: () => openSession(s),
-            })),
-            ...tasks.map((t) => ({
-              id: "task-" + t.id,
-              label: t.title,
-              hint: statusLabel(t.status) || "Task",
-              run: () => {
-                setTaskId(t.id);
-                setBoardMode("tasks");
-                switchView("board");
-              },
-            })),
           ]}
         />
-      ) : null}
-    </div>
-  );
-}
-
-function Launchpad({
-  project,
-  host,
-  onOpenHosts,
-  target,
-  worktree,
-  chips,
-  firstMessage,
-  capabilities,
-  launching,
-  disabledReason,
-  onLaunch,
-  recent,
-  titleOf,
-  onOpen,
-  onResume,
-}: {
-  project: Project;
-  /** The SSH host of an SSH folder; undefined for local folders. */
-  host?: ExecutionHostView;
-  onOpenHosts: () => void;
-  target: string;
-  /** A worktree chosen in Launch options; new sessions open there. */
-  worktree: string;
-  /** Profile and model each provider will launch with, when set. */
-  chips: Partial<Record<Provider, string>>;
-  /** Entered in Launch options; Claude or Codex receives it on opening. */
-  firstMessage: string;
-  capabilities: Snapshot["capabilities"];
-  launching: Provider | null;
-  disabledReason: string;
-  onLaunch: (provider: Provider) => void;
-  recent: Session[];
-  titleOf: (s: Session) => string;
-  onOpen: (s: Session) => void;
-  onResume: (s: Session) => void;
-}) {
-  const where = worktree
-    ? `worktree ${worktree.split("/").pop()}`
-    : [project.name, target].filter(Boolean).join("/");
-  // An SSH folder whose host is not connected cannot launch anything, so it
-  // gets a Reconnect notice in place of greyed "ready" cards.
-  const offline = !!project.hostId && host?.state !== "connected";
-  return (
-    <div className="launchpad">
-      {offline ? (
-        <HostOfflineNotice host={host} onOpenHosts={onOpenHosts} />
-      ) : (
-        <div className="launchpad-card">
-          <h2>{where}</h2>
-          <p className="launchpad-sub">
-            {firstMessage
-              ? "Choose an agent or a shell. Claude or Codex starts working on your first message right away."
-              : "Choose an agent or a shell. Nothing runs until you type."}
-          </p>
-          {firstMessage ? (
-            <p className="launchpad-message">
-              <strong>First message</strong>
-              <span title={firstMessage}>{firstMessage}</span>
-            </p>
-          ) : null}
-          <div className="launchpad-options">
-            {providers.map((provider) => {
-              const cap = capability(capabilities, provider);
-              const missing = !!cap && !cap.available;
-              return (
-                <button
-                  key={provider}
-                  className={
-                    "launchpad-option launch-" +
-                    provider +
-                    (missing ? " is-missing" : "")
-                  }
-                  aria-label={`Open ${providerName(provider)} here`}
-                  aria-describedby={`launchpad-${provider}-hint`}
-                  title={disabledReason || undefined}
-                  disabled={!!disabledReason || !!launching}
-                  onClick={() => onLaunch(provider)}
-                >
-                  {launching === provider ? (
-                    <RefreshCw size={18} className="spin" />
-                  ) : (
-                    <ProviderGlyph provider={provider} size={18} />
-                  )}
-                  <span className="launchpad-option-text">
-                    <strong>{providerName(provider)}</strong>
-                    <span id={`launchpad-${provider}-hint`}>
-                      {missing
-                        ? "Not found on this host"
-                        : provider === "claude"
-                          ? "Claude Code"
-                          : provider === "codex"
-                            ? "Codex CLI"
-                            : "A terminal in this folder"}
-                    </span>
-                  </span>
-                  {chips[provider] && !missing ? (
-                    <small className="launchpad-chip">{chips[provider]}</small>
-                  ) : null}
-                  <ChevronRight size={14} className="launchpad-chevron" />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-      {recent.length ? (
-        <div className="recent-sessions">
-          <h3 className="launchpad-section">Recently ended</h3>
-          {recent.map((s) => (
-            <div key={s.id} className="recent-session">
-              <ProviderGlyph provider={s.provider} />
-              <button className="link-button" onClick={() => onOpen(s)}>
-                {titleOf(s)}
-                <small>
-                  {sessionLocation(s, project)} · {sessionState(s).label}
-                </small>
-              </button>
-              {s.provider === "claude" && s.conversationId ? (
-                <button
-                  className="button ghost small"
-                  onClick={() => onResume(s)}
-                >
-                  Resume
-                </button>
-              ) : null}
-            </div>
-          ))}
-        </div>
       ) : null}
     </div>
   );
@@ -2349,9 +1735,7 @@ function HostOfflineNotice({
   const pending =
     busy || host?.state === "connecting" || host?.state === "reconnecting";
   return (
-    <div className="launchpad-card host-offline" role="status">
-      <Server size={28} aria-hidden="true" />
-      <p className="eyebrow">SSH folder</p>
+    <div className="host-offline" role="status">
       <h2>
         {!host
           ? "This folder's SSH host was removed"
@@ -2528,7 +1912,7 @@ function SettingsRows({
               "Codex needs trusted lifecycle hooks; shell sessions never keep it awake."
             }
           >
-            <span className="settings-row-icon tile-indigo" aria-hidden="true">
+            <span className="settings-row-icon" aria-hidden="true">
               <Moon size={13} />
             </span>
             <span className="settings-row-text">
@@ -2542,8 +1926,8 @@ function SettingsRows({
                 {!power.enabled
                   ? "Off"
                   : power.active
-                    ? `Keeping awake · ${power.sessions.length} ${power.sessions.length === 1 ? "session" : "sessions"} working`
-                    : "On · idle"}
+                    ? `Keeping awake: ${power.sessions.length} ${power.sessions.length === 1 ? "session" : "sessions"} working`
+                    : "On, nothing working"}
               </span>
             </span>
             <input
@@ -2561,7 +1945,6 @@ function SettingsRows({
         {dictationAvailable() && !isRemoteBrowser ? (
           <SettingsRow
             icon={<Mic size={13} />}
-            tone="red"
             label="Voice dictation"
             name="Voice dictation settings"
             state={states.dictation}
@@ -2571,7 +1954,6 @@ function SettingsRows({
         {assistAvailable() && !isRemoteBrowser ? (
           <SettingsRow
             icon={<Sparkles size={13} />}
-            tone="purple"
             label="AI suggestions"
             name="AI suggestions settings"
             state={states.assist}
@@ -2583,7 +1965,6 @@ function SettingsRows({
         {profilesAvailable() && !isRemoteBrowser ? (
           <SettingsRow
             icon={<KeyRound size={13} />}
-            tone="orange"
             label="Claude profiles"
             state={profilesState}
             onOpen={go(openProfiles)}
@@ -2592,7 +1973,6 @@ function SettingsRows({
         {window.workspace.team && !isRemoteBrowser ? (
           <SettingsRow
             icon={<Users size={13} />}
-            tone="green"
             label="Team"
             state={states.team}
             onOpen={go(openTeam)}
@@ -2603,7 +1983,6 @@ function SettingsRows({
         {window.workspace.ssh && !isRemoteBrowser ? (
           <SettingsRow
             icon={<Server size={13} />}
-            tone="grey"
             label="SSH hosts"
             state={hostsState(hosts)}
             onOpen={go(openSSH)}
@@ -2612,7 +1991,6 @@ function SettingsRows({
         {window.workspace.remote ? (
           <SettingsRow
             icon={<Smartphone size={13} />}
-            tone="blue"
             label="Remote access"
             name="Remote access settings"
             state={states.remote}
@@ -2624,7 +2002,6 @@ function SettingsRows({
         <SettingsGroup title="Data">
           <SettingsRow
             icon={<Database size={13} />}
-            tone="grey"
             label="Workspace data"
             state="Backups, export and history"
             onOpen={go(openData)}

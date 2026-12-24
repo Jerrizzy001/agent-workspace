@@ -21,7 +21,7 @@ export function ImagePastePreview({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  // Portaled so a terminal inside a transformed canvas node still gets a full-window dialog.
+  // Portaled so the dialog covers the whole window, not just the terminal.
   return createPortal(
     <div
       className="modal-backdrop"
@@ -43,7 +43,6 @@ export function ImagePastePreview({
       >
         <header>
           <div>
-            <div className="eyebrow">Terminal</div>
             <h2 id="image-paste-title">Paste image as a file path</h2>
           </div>
           <button

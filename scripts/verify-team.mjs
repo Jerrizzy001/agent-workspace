@@ -7,6 +7,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { startFakeIssuer } from "./fake-oidc.mjs";
+import { folderTab } from "./ui.mjs";
 
 // Team members, comments and assignments (roadmap section 9) in the real
 // desktop app: two Electron instances (two identities), a local team service
@@ -142,8 +143,7 @@ try {
     (await op.evaluate(() => window.workspace.invoke("snapshot"))).projects[0]
       .id,
   );
-  await op.getByRole("button", { name: "Board", exact: true }).click();
-  await op.getByRole("button", { name: "Tasks", exact: true }).click();
+  await folderTab(op, "Tasks");
   await op
     .locator(".board-card")
     .filter({ hasText: "Ship sign-in page" })
@@ -239,7 +239,7 @@ try {
   );
 
   // ---- Owner sees it on the board ----
-  await op.getByRole("button", { name: "Board", exact: true }).click();
+  await folderTab(op, "Tasks");
   const card = op
     .locator(".board-card")
     .filter({ hasText: "Ship sign-in page" });

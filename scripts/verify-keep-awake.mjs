@@ -108,21 +108,21 @@ try {
   assert.match(tooltip, /display can still sleep/);
   assert.match(tooltip, /20 minutes/);
   await toggle().click();
-  await statusText("On · idle");
+  await statusText("On, nothing working");
   assert.deepEqual(await power(), { enabled: true, active: false, sessions: [] });
   assert.deepEqual(await started(), []);
   await assert.rejects(
     invoke("settings.write", { key: "keepAwake", value: false }),
     /power settings/,
   );
-  checks.push("toggle on with no working agent: On · idle, still no blocker; renderer cannot bypass the power channel");
+  checks.push("toggle on with no working agent: On, nothing working, still no blocker; renderer cannot bypass the power channel");
 
   const first = await invoke("terminal.open", {
     projectId: project.id,
     provider: "claude",
     idempotencyKey: "keep-awake-first",
   });
-  await statusText("Keeping awake · 1 session working");
+  await statusText("Keeping awake: 1 session working");
   const working = await power();
   assert.equal(working.active, true);
   assert.deepEqual(working.sessions, [first.session.id]);
@@ -134,7 +134,7 @@ try {
   );
   assert.ok(Math.abs(Date.now() - session.activityAt) < 60000);
   await page.screenshot({ path: path.join(fixture, "keeping-awake.png") });
-  checks.push("UserPromptSubmit hook: snapshot has fresh activityAt, UI shows Keeping awake · 1 session working, one Electron blocker started");
+  checks.push("UserPromptSubmit hook: snapshot has fresh activityAt, UI shows Keeping awake: 1 session working, one Electron blocker started");
 
   const second = await invoke("terminal.open", {
     projectId: project.id,
@@ -142,12 +142,12 @@ try {
     prompt: "hold",
     idempotencyKey: "keep-awake-second",
   });
-  await statusText("Keeping awake · 2 sessions working");
+  await statusText("Keeping awake: 2 sessions working");
   assert.equal((await started()).length, 1);
   checks.push("two working sessions share exactly one blocker");
 
   await writeFile(release, "");
-  await statusText("Keeping awake · 1 session working");
+  await statusText("Keeping awake: 1 session working");
   assert.deepEqual((await power()).sessions, [second.session.id]);
   assert.equal((await started()).length, 1);
   checks.push("Stop hook on one session releases only its demand");
@@ -156,7 +156,7 @@ try {
   await statusText("Off");
   assert.deepEqual(await started(), []);
   await toggle().click();
-  await statusText("Keeping awake · 1 session working");
+  await statusText("Keeping awake: 1 session working");
   assert.equal((await started()).length, 1);
   checks.push("turning the setting off releases while an agent still works; on again reacquires");
 
@@ -168,7 +168,7 @@ try {
   page.setDefaultTimeout(20000);
   await page.waitForFunction(() => !!window.workspace?.power);
   await page.getByRole("button", { name: "Settings and connections" }).click();
-  await statusText("Keeping awake · 1 session working");
+  await statusText("Keeping awake: 1 session working");
   assert.equal(await toggle().isChecked(), true);
   assert.deepEqual((await power()).sessions, [second.session.id]);
   assert.equal((await started()).length, 1);
@@ -177,7 +177,7 @@ try {
   const p = { sessionId: second.session.id, generation: 1, viewerId: "keep-awake" };
   await invoke("session.attach", p);
   await invoke("session.terminate", p);
-  await statusText("On · idle");
+  await statusText("On, nothing working");
   assert.deepEqual(await started(), []);
   checks.push("ending the session releases the blocker");
   await page.screenshot({ path: path.join(fixture, "idle.png") });

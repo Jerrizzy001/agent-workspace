@@ -125,6 +125,50 @@ export function orderSessions(sessions: Session[]) {
   );
 }
 
+export type InboxGroup = "needs" | "working" | "ready" | "open";
+export const inboxGroups: { id: InboxGroup; label: string }[] = [
+  { id: "needs", label: "Needs you" },
+  { id: "working", label: "Working" },
+  { id: "ready", label: "Ready for you" },
+  { id: "open", label: "Open" },
+];
+/** Where an open session belongs in the inbox. */
+export function inboxGroup(session: Session): InboxGroup {
+  const { tone } = sessionState(session);
+  return tone === "needs"
+    ? "needs"
+    : tone === "working"
+      ? "working"
+      : tone === "done"
+        ? "ready"
+        : "open";
+}
+/** One line saying what a session is doing, for its inbox row. */
+export function sessionLine(session: Session) {
+  const state = sessionState(session);
+  if (state.label === "Needs you") return "Waiting for your answer";
+  if (state.label === "Ready")
+    return state.tone === "done" ? "Finished its turn" : "Ready for a message";
+  if (state.label === "Working") return "Working on a turn";
+  return state.label;
+}
+/** When a session last changed state, in epoch ms. */
+export const sessionTime = (session: Session) =>
+  session.status === "exited"
+    ? Date.parse(session.endedAt || session.createdAt)
+    : (session.activityAt ?? Date.parse(session.createdAt));
+/** A short age such as "4 min"; empty when the time is unknown. */
+export function ageText(time: number, now = Date.now()) {
+  if (!Number.isFinite(time)) return "";
+  const minutes = Math.floor(Math.max(0, now - time) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
 export function capability(capabilities: Capability[], provider: Provider) {
   if (provider === "shell") return capabilities.find((c) => c.name === "tmux");
   return capabilities.find((c) => c.name === provider);

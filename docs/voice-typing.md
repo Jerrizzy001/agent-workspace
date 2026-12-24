@@ -1,5 +1,7 @@
 # Voice typing — 0.4.1
 
+> **Later change:** the interface was rebuilt around an inbox, and the Canvas, session board and side panels described here are gone. This page records its version; [design.md](design.md) describes the current interface.
+
 Verified on 2026-11-03, macOS arm64, on branch `codex/ux-repair`.
 
 ## What changed

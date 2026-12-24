@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { cleanupFixture } from "./fixture-cleanup.mjs";
 import { installHelper, startSshd } from "./ssh-fixture.mjs";
+import { tab } from "./ui.mjs";
 
 // SSH projects end to end in the desktop app against a disposable local sshd:
 // add a host in the UI, see the unknown host key refused with its fingerprint,
@@ -174,7 +175,7 @@ try {
   );
 
   // Open a shell on the host and type.
-  await page.getByRole("button", { name: "Open Shell here" }).click();
+  await page.getByRole("button", { name: "Open a shell" }).click();
   const view = page.locator(".session-view");
   await view.locator(".xterm-screen").waitFor();
   await view.locator(".terminal-connection").waitFor({ state: "detached" });
@@ -224,9 +225,10 @@ try {
     .filter(Boolean);
   assert.equal(sshPids.length, 1, "one ssh client for the host");
   process.kill(Number(sshPids[0]), "SIGKILL");
-  const footer = page.getByLabel("SSH host Build box");
-  await footer.filter({ hasText: /Reconnecting|Disconnected$/ }).waitFor();
-  await footer.filter({ hasText: /Build box\s*Connected$/ }).waitFor();
+  // The inbox's footer only speaks up while something is wrong.
+  const footer = page.locator(".sidebar-foot .connection");
+  await footer.filter({ hasText: /Build box: (reconnecting|disconnected)/ }).waitFor();
+  await footer.waitFor({ state: "detached" });
   await view.locator(".terminal-connection").waitFor({ state: "detached" });
   await poll(
     async () => !(await view.locator(".inline-error").count()),
@@ -248,11 +250,11 @@ try {
   );
   assert.equal(panePid(), pid, "same remote process");
   checks.push(
-    "killed the ssh client: footer showed reconnecting, then connected; the view reattached the same remote session (same PID and generation), input works",
+    "killed the ssh client: the inbox showed reconnecting, then nothing; the view reattached the same remote session (same PID and generation), input works",
   );
 
   // Edit a file on the host in the editor and see Git status there.
-  await page.getByRole("button", { name: "Files", exact: true }).click();
+  await tab(page, "Files");
   await page.getByRole("button", { name: "notes.txt", exact: true }).click();
   await page.locator(".monaco-editor textarea").first().waitFor();
   await poll(
@@ -282,8 +284,8 @@ try {
   checks.push(
     "opened and saved a file on the host in the editor; the same-named local file is unchanged",
   );
-  await page.getByRole("button", { name: /^Changes/ }).click();
-  await page.getByRole("button", { name: "Stage notes.txt" }).waitFor();
+  await tab(page, "Changes");
+  await page.getByRole("checkbox", { name: "Include notes.txt" }).waitFor();
   const status = await invoke("git.status", {
     projectId: snap.projects.find((p) => p.hostId).id,
   });
@@ -296,7 +298,7 @@ try {
   );
 
   // Local-only features are not offered on the remote session.
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
+  await tab(page, "Terminal");
   assert.equal(
     await page.getByRole("button", { name: "Paste image" }).count(),
     0,
@@ -340,7 +342,7 @@ try {
   );
   await offline.getByRole("button", { name: "Reconnect", exact: true }).click();
   await page
-    .getByRole("button", { name: /^Open Claude Code here|^Open Shell here/ })
+    .getByRole("button", { name: /^Start Claude|^Open a shell/ })
     .first()
     .waitFor();
   checks.push(

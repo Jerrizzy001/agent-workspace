@@ -525,9 +525,6 @@
   width: 6px;
   height: 6px;
 }
-.topbar-title .host-badge {
-  margin-left: var(--space-1);
-}
 .profile-chip {
   max-width: 120px;
   background: var(--accent-soft);

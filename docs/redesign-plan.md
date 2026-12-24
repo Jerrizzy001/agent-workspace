@@ -1,5 +1,7 @@
 # Agent Workspace: full UI and UX redesign plan
 
+> **Later change:** the interface was rebuilt around an inbox, and the Canvas, session board and side panels described here are gone. This page records its version; [design.md](design.md) describes the current interface.
+
 Drafted 2026-11-17 against `codex/ux-repair` (v0.4.3). Rulebook: the `better-*` skills from
 [jakubkrehel/skills](https://github.com/jakubkrehel/skills) (typography, layout, colors, UI
 polish, writing, accessibility). Evidence comes from `src/renderer/*.css`, `App.tsx`,

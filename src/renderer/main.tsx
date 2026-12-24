@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import "./tokens.css";
 import "./styles.css";
 import "./panels.css";
+import "./inbox.css";
 import "./appearance";
 
 if (window.workspace?.windowChrome)

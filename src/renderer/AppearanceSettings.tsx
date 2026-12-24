@@ -16,7 +16,7 @@ export function AppearanceSettings() {
   const appearance = useAppearance();
   return (
     <div className="settings-row appearance-row">
-      <span className="settings-row-icon tile-blue" aria-hidden="true">
+      <span className="settings-row-icon" aria-hidden="true">
         <SunMoon size={13} />
       </span>
       <span className="settings-row-label">

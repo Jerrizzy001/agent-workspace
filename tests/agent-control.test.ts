@@ -272,10 +272,10 @@ test("agent control: owner grants, awctl acts within the grant, and every bounda
       openLimit: 1,
     });
     assert.equal(state.grant!.openLimit, 1);
-    assert.equal(
-      Date.parse(state.grant!.expiresAt) - Date.parse(state.grant!.createdAt),
-      60 * 60_000,
-    );
+    // The two times are read a moment apart.
+    const lifetime =
+      Date.parse(state.grant!.expiresAt) - Date.parse(state.grant!.createdAt);
+    assert.ok(Math.abs(lifetime - 60 * 60_000) < 1000, `lifetime ${lifetime}`);
     assert.equal((state.grant as any).token, undefined);
     const grantFile = env.AW_CONTROL_FILE!;
     const capability = JSON.parse(fs.readFileSync(grantFile, "utf8"));

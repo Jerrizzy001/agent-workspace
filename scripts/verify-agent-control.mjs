@@ -15,10 +15,11 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { moreAction, openSession, tab } from "./ui.mjs";
 
 // Agent control through awctl, end to end in the desktop app: the owner grants
 // a running shell control, the shell's own process runs awctl, the results
-// appear on the canvas, and after Revoke the next awctl call is refused. The
+// appear in the folder, and after Revoke the next awctl call is refused. The
 // parent shell keeps running throughout. No provider is called.
 const fixture = await mkdtemp(path.join(tmpdir(), "agent-control-"));
 const repo = path.join(fixture, "alpha");
@@ -116,7 +117,7 @@ try {
     .locator(".folder-list button")
     .filter({ hasText: "alpha" })
     .click();
-  await page.getByRole("button", { name: "Open Shell here" }).click();
+  await page.getByRole("button", { name: "Open a shell" }).click();
   await typeIn(`printf '%s\\n' "$$" > pid.txt`);
   await written("pid.txt");
   const shellPid = await readFile(path.join(repo, "pid.txt"), "utf8");
@@ -139,10 +140,7 @@ try {
   );
 
   // Grant through the desktop UI: default verbs plus "Open sessions".
-  await page.getByText("More actions", { exact: true }).click();
-  await page
-    .getByRole("button", { name: "Agent control", exact: true })
-    .click();
+  await moreAction(page, "Agent control");
   const dialog = page.getByRole("dialog", { name: "Agent control" });
   await dialog.waitFor();
   assert.equal(await dialog.getByLabel(/Read status/).isChecked(), true);
@@ -151,14 +149,16 @@ try {
   await dialog.getByRole("button", { name: "Grant control" }).click();
   await dialog.getByText(/^On until/).waitFor();
   await dialog.getByRole("button", { name: "Close" }).click();
+  await page.locator(".session-more summary").click();
   await page.getByRole("button", { name: "Agent control on" }).waitFor();
+  await page.keyboard.press("Escape");
   const grantFile = path.join(
     await realpath(path.join(fixture, "data")),
     "control",
     "grants",
   );
   checks.push(
-    "owner granted status, notes, canvas and open from the session bar; the button shows it is on",
+    "owner granted status, notes and open from the session bar; the button shows it is on",
   );
 
   r = await awctl("status", "status");
@@ -184,11 +184,13 @@ try {
   );
   assert.equal(r.code, 0, JSON.stringify(r.out));
   const noteId = r.out.note.id;
+  // Card positions have no view any more, so the app never grants moving them.
   r = await awctl(
     "place",
     `canvas place --node ${noteId} --x 760 --y 520 --revision ${r.out.layoutRevision}`,
   );
-  assert.equal(r.code, 0, JSON.stringify(r.out));
+  assert.equal(r.code, 1);
+  assert.equal(r.out.error, "not_granted");
   r = await awctl("open", "open --provider shell --request-id verify-open");
   assert.equal(r.code, 0, JSON.stringify(r.out));
   const childId = r.out.session.id;
@@ -197,33 +199,25 @@ try {
     "child session",
   );
   checks.push(
-    "awctl note create, canvas place and open --provider shell succeeded",
+    "awctl note create and open --provider shell succeeded; canvas place is not granted",
   );
 
-  // The results are on the existing canvas.
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  const noteNode = page.locator(`.react-flow__node[data-id="${noteId}"]`);
-  await noteNode.waitFor();
-  assert.match(await noteNode.textContent(), /From the agent/);
-  assert.match(await noteNode.textContent(), /Agent note/);
+  // The results are in the folder's notes and the inbox.
+  await tab(page, "Notes");
+  const note = page.locator(`.note-card[data-note="${noteId}"]`);
+  await note.waitFor();
   assert.equal(
-    await noteNode.getByLabel("Canvas note").inputValue(),
+    await note.getByLabel("Note title").inputValue(),
+    "From the agent",
+  );
+  assert.match(await note.textContent(), /From an agent/);
+  assert.equal(
+    await note.getByLabel(/^Text of /).inputValue(),
     "Written by awctl",
   );
-  await poll(
-    async () =>
-      /translate\(760px,\s*520px\)/.test(
-        (await noteNode.getAttribute("style")) || "",
-      ),
-    "note placed at 760,520",
-  );
-  await page.locator(`.react-flow__node[data-id="${childId}"]`).waitFor();
-  assert.equal(
-    await page.locator(".react-flow__node .canvas-terminal").count(),
-    2,
-  );
+  assert.equal(await page.locator(".session-row").count(), 2);
   checks.push(
-    "the agent note (labelled Agent note, inert text) sits at the placed position and the opened shell is a canvas terminal",
+    "the agent note is in Notes, marked From an agent, as inert text; the opened shell is in the inbox",
   );
 
   // The child has no grant of its own.
@@ -235,13 +229,8 @@ try {
   );
 
   // Recent actions and Revoke in the desktop UI.
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
-  await page
-    .locator(".session-tab")
-    .filter({ hasText: "Parent shell" })
-    .click();
-  await page.getByText("More actions", { exact: true }).click();
-  await page.getByRole("button", { name: "Agent control on" }).click();
+  await openSession(page, "Parent shell");
+  await moreAction(page, "Agent control on");
   await dialog.waitFor();
   await dialog.locator(".agent-control-audit li").nth(3).waitFor();
   const actions = await dialog
@@ -262,11 +251,12 @@ try {
   await dialog.getByRole("button", { name: "Revoke" }).click();
   await dialog.getByRole("button", { name: "Grant control" }).waitFor();
   await dialog.getByRole("button", { name: "Close" }).click();
+  await page.locator(".session-more summary").click();
   await page
     .getByRole("button", { name: "Agent control", exact: true })
     .waitFor();
   checks.push(
-    "the dialog lists open, canvas.place, note.create and grant; Revoke turns it off",
+    "the dialog lists open, the refused canvas.place, note.create and grant; Revoke turns it off",
   );
 
   r = await awctl("after", "status");

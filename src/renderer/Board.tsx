@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowUpRight, GripVertical, Plus, X } from "lucide-react";
 import type {
   Attempt,
@@ -10,7 +10,7 @@ import type {
   Worktree,
 } from "../shared/contracts";
 import { createId } from "./id";
-import { savedModels } from "./LaunchBar";
+import { savedModels } from "./StartPanel";
 import {
   capability,
   errorText,
@@ -42,10 +42,8 @@ export function Board({
   onStartAttempt,
   onOpenSession,
   report,
-  modeSwitch,
   projectId,
 }: {
-  modeSwitch?: ReactNode;
   /** The open folder; team metadata (assignee, comments, sync) is shown for its published tasks. */
   projectId?: string;
   tasks: Task[];
@@ -80,15 +78,14 @@ export function Board({
     : [];
   return (
     <div className={"board-view" + (selected ? " has-sheet" : "")}>
-      <header className="view-head">
-        <div>
-          <div className="board-title">
-            <h2>Board</h2>
-            {modeSwitch}
-          </div>
-        </div>
-        <button className="button small" onClick={() => onNewTask()}>
-          <Plus size={14} />
+      <header className="panel-bar">
+        <p>
+          {tasks.length
+            ? "Drag a task to move it, or open it to start an agent on it."
+            : "Write down work for later, then start an agent on it."}
+        </p>
+        <button className="button" onClick={() => onNewTask()}>
+          <Plus size={15} />
           New task
         </button>
       </header>
@@ -157,8 +154,11 @@ export function Board({
                       />
                       <footer>
                         <span>
-                          {count} {count === 1 ? "attempt" : "attempts"}
-                          {live ? ` · ${live} running` : ""}
+                          {live
+                            ? `${live} running`
+                            : count
+                              ? `${count} ${count === 1 ? "attempt" : "attempts"}`
+                              : ""}
                         </span>
                         <select
                           aria-label={"Status for " + t.title}
@@ -192,9 +192,6 @@ export function Board({
           <aside className="task-sheet" aria-label="Task details">
             <header>
               <div>
-                <div className="eyebrow">
-                  TASK · {statusLabel(selected.status)}
-                </div>
                 <h2 className="task-title">{selected.title}</h2>
               </div>
               <button
@@ -386,10 +383,10 @@ export function TaskModal({
       >
         <header>
           <div>
-            <div className="eyebrow">
-              Board{existing ? "" : ` · ${statusLabel(status)}`}
-            </div>
             <h2 id="task-title">{existing ? "Edit task" : "Create a task"}</h2>
+            {existing ? null : (
+              <p className="muted">It starts in {statusLabel(status)}.</p>
+            )}
           </div>
           <button
             type="button"
@@ -543,7 +540,6 @@ export function AttemptModal({
       >
         <header>
           <div>
-            <div className="eyebrow">Task attempt</div>
             <h2 id="attempt-title">Start an attempt</h2>
           </div>
           <button

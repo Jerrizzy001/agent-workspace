@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { cleanupFixture } from "./fixture-cleanup.mjs";
+import { openSession, tab } from "./ui.mjs";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fixture = fs.realpathSync(
@@ -102,12 +103,12 @@ try {
   };
   await resize(1280, 820);
   await page.waitForFunction(() => !!window.workspace);
-  const a = await invoke("project.add", { path: first });
+  await invoke("project.add", { path: first });
   await invoke("project.add", { path: path.join(fixture, "second") });
   await page.locator(".folder-row", { hasText: "first" }).click();
 
   // --- Terminal: focus, scroll, type, copy
-  await button("Open Shell here").click();
+  await button("Open a shell").click();
   await focused(".session-view .xterm");
   await until("shell prompt", async () => /\$/.test(await screen()));
   await page.keyboard.type("seq 1001 1300\n");
@@ -135,16 +136,17 @@ try {
   );
   checks.push("a new shell has the keyboard; wheel, typing and copying work");
 
-  await page.locator(".session-tab.new-tab").click();
-  await page.locator(".session-tab").first().click();
+  await button("New session").click();
+  await focused(".composer textarea");
+  await page.locator(".session-row").first().click();
   await focused(".session-view .xterm");
-  checks.push("choosing a tab puts the keyboard in its terminal");
+  checks.push("choosing a session puts the keyboard in its terminal");
 
   // --- Files: browsing is not launching, saving keeps the place
-  const files = page.getByRole("complementary", { name: "Files and changes" });
+  await tab(page, "Files");
+  const files = page.getByRole("region", { name: "Files and changes" });
   await files.getByRole("button", { name: "src", exact: true }).click();
   await files.getByText("New sessions open in first.").waitFor();
-  assert.equal(await page.locator(".target-crumbs li").count(), 1);
   await files.getByRole("button", { name: "Up one folder" }).click();
   await files.getByRole("button", { name: "long.ts", exact: true }).click();
   await page.locator(".monaco-editor .view-line").first().click();
@@ -155,7 +157,7 @@ try {
   const before = await line();
   await page.keyboard.type("// kept\n");
   await page.keyboard.press("ControlOrMeta+s");
-  await page.getByText("· Saved").waitFor();
+  await page.getByText("Saved", { exact: true }).waitFor();
   await focused(".monaco-editor");
   assert.equal(Number(await line()), Number(before) + 1);
   await page.keyboard.type("// draft");
@@ -169,9 +171,11 @@ try {
   );
 
   // --- Changes: refresh by themselves, coloured diff, honest commit
-  await files.getByRole("button", { name: /^Changes/ }).click();
+  await tab(page, "Changes");
   fs.appendFileSync(path.join(first, "README.md"), "\nadded line\n");
   await files.locator(".file-row", { hasText: "README.md" }).waitFor();
+  // long.ts, saved above, was the first change and is already open.
+  await page.locator(".editor-file-name", { hasText: "long.ts" }).waitFor();
   await files.locator(".file-row > button", { hasText: "README.md" }).click();
   await page.locator(".editor-file-name", { hasText: "README.md" }).waitFor();
   await until("coloured diff", () =>
@@ -186,14 +190,14 @@ try {
   );
   await button("Close editor").click();
   await files.getByRole("textbox", { name: "Commit message" }).fill("message");
-  assert.ok(await button("Commit staged changes").isDisabled());
+  assert.ok(await button("Commit").isDisabled());
   fs.writeFileSync(
     path.join(first, ".git/hooks/pre-commit"),
     "#!/bin/sh\necho 'lint says no' >&2\nexit 1\n",
     { mode: 0o755 },
   );
-  await button("Stage README.md").click();
-  await button("Commit staged changes").click();
+  await files.getByLabel("Include README.md").check();
+  await button("Commit 1 file").click();
   const banner = page.locator(".error-banner");
   await banner.waitFor();
   assert.equal(
@@ -206,16 +210,12 @@ try {
   );
 
   // --- First message stays with its folder
-  await page.locator(".session-tab.new-tab").click();
-  await button("Launch options").click();
-  await page.getByLabel("First message").fill("only for first");
-  await page.keyboard.press("Escape");
-  await page
-    .locator(".launchpad-message", { hasText: "only for first" })
-    .waitFor();
+  await button("New session").click();
+  const draft = page.getByLabel("First message");
+  await draft.fill("only for first");
   await page.locator(".folder-row", { hasText: "second" }).click();
-  assert.equal(await page.locator(".launchpad-message").count(), 0);
-  await button("Open Claude here").click();
+  assert.equal(await draft.inputValue(), "");
+  await button("Start Claude").click();
   await focused(".session-view .xterm");
   await until("claude start", () => fs.existsSync(starts));
   assert.ok(!fs.readFileSync(starts, "utf8").includes("only for first"));
@@ -223,8 +223,7 @@ try {
   checks.push("a first message is only sent in the folder it was typed for");
 
   // --- Forms keep what was typed
-  await button("Board").first().click();
-  await button("Tasks").click();
+  await tab(page, "Tasks");
   await button("Add task to In review").click();
   const title = page.getByLabel("Task name");
   await title.fill("Half-written");
@@ -278,32 +277,47 @@ try {
   await page.keyboard.press("Escape");
   checks.push("menus and the palette work and announce from the keyboard");
 
-  // --- Canvas keyboard moves are kept
-  await button("Canvas").first().click();
-  const card = page.locator(".react-flow__node").first();
-  await card.focus();
-  await page.keyboard.press("Enter");
-  await page.locator(".react-flow__node.selected").first().waitFor();
-  const id = await card.getAttribute("data-id");
-  const spot = async () =>
-    (await invoke("snapshot")).layouts.find((l) => l.projectId === a.id)
-      ?.positions[id];
-  const from = await spot();
-  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
-  await until("saved move", async () => {
-    const now = await spot();
-    return !!now && now.x !== from?.x;
+  // --- Moving on while a session is still opening
+  await button("New session").click();
+  const running = (await invoke("snapshot")).sessions.length;
+  await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll("button")];
+    buttons.find((b) => b.textContent.trim() === "Open a shell").click();
+    document.querySelector(".folder-row").click();
   });
-  checks.push("moving a canvas card with the arrow keys is saved");
+  await page.waitForFunction(
+    async (n) =>
+      (await window.workspace.invoke("snapshot")).sessions.length > n,
+    running,
+  );
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator(".session-view").count(), 0);
+  checks.push("a session that opens late does not pull you back to it");
+
+  // --- Unsaved edits wait behind the other tabs
+  await openSession(page);
+  await tab(page, "Files");
+  await files.getByRole("button", { name: "long.ts", exact: true }).click();
+  await page.locator(".monaco-editor .view-line").first().click();
+  await page.keyboard.type("// waiting");
+  const before2 = asked;
+  await tab(page, "Notes");
+  await tab(page, "Files");
+  assert.equal(asked, before2, "changing tabs asks nothing");
+  await page.getByText("Unsaved", { exact: true }).waitFor();
+  accept = true;
+  await button("Close editor").click();
+  accept = false;
+  checks.push("unsaved edits are still there after changing tabs");
 
   // --- The smallest window keeps the desktop layout
-  await button("Terminals").first().click();
+  await page.locator(".session-row").first().click();
   await resize(860, 600);
   await wait(300);
-  for (const hidden of [".mobile-navigation", ".terminal-keys"])
+  for (const hidden of [".back-button", ".terminal-keys"])
     assert.ok(!(await page.locator(hidden).first().isVisible()), hidden);
   assert.ok(await page.locator(".sidebar").isVisible());
-  assert.ok(await page.locator(".view-switch").isVisible());
+  assert.ok(await page.locator(".page-tabs").isVisible());
   checks.push("the smallest window keeps the desktop layout");
   assert.deepEqual(problems, []);
   passed = true;

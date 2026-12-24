@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { folderTab, openSession, tab } from "./ui.mjs";
 const fixture = await mkdtemp(path.join(tmpdir(), "workspace-ui-"));
 const repo = path.join(fixture, "repo");
 await mkdir(repo);
@@ -39,8 +40,8 @@ try {
     repo,
   );
   // Folder-first launch: one click opens a shell; no task or attempt form.
-  await page.getByRole("button", { name: "Open Shell here" }).waitFor();
-  await page.getByRole("button", { name: "Open Shell here", exact: true }).click();
+  await page.getByRole("button", { name: "Open a shell" }).waitFor();
+  await page.getByRole("button", { name: "Open a shell", exact: true }).click();
   await page.locator(".xterm-helper-textarea").waitFor();
   await page.waitForTimeout(500);
   await page.locator(".xterm-helper-textarea").focus();
@@ -68,8 +69,7 @@ try {
       .querySelector(".xterm-screen")
       ?.textContent?.includes("CORE_RECONNECTED_789"),
   );
-  await page.getByRole("button", { name: "Board", exact: true }).click();
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await folderTab(page, "Tasks");
   await page.getByRole("button", { name: "New task", exact: true }).click();
   await page
     .getByPlaceholder("What do you want to work on?")
@@ -81,14 +81,14 @@ try {
       document.querySelector('select[aria-label="Status for UI acceptance"]')
         ?.value === "review",
   );
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await tab(page, "Notes");
   await page.getByRole("button", { name: "Add note", exact: true }).click();
-  const note = page.locator(".canvas-note textarea");
+  const note = page.getByLabel(/^Text of /);
   await note.fill("UI note persists");
   await note.blur();
-  await page.screenshot({ path: path.join(fixture, "canvas.png") });
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
-  await page.getByRole("button", { name: "Files", exact: true }).click();
+  await page.screenshot({ path: path.join(fixture, "notes.png") });
+  await openSession(page);
+  await tab(page, "Files");
   await page.getByRole("button", { name: "hello.txt", exact: true }).click();
   const editor = page.locator(".monaco-editor textarea").first();
   await editor.waitFor();
@@ -96,7 +96,7 @@ try {
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("after UI save\n");
   await page.waitForFunction(
-    () => !document.querySelector(".editor-overlay .secondary")?.disabled,
+    () => !document.querySelector(".review-view > header .button.small")?.disabled,
   );
   await app.evaluate(({ dialog, BrowserWindow }) => {
     globalThis.__originalMessageBox = dialog.showMessageBoxSync;
@@ -126,7 +126,7 @@ try {
   });
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.waitForFunction(
-    () => document.querySelector(".editor-overlay .secondary")?.disabled,
+    () => document.querySelector(".review-view > header .button.small")?.disabled,
   );
   assert.equal(
     await readFile(path.join(repo, "hello.txt"), "utf8"),
@@ -147,7 +147,7 @@ try {
         "dirty editor window close and native quit cancelled",
         "core restart after cancelled native quit",
         "board status",
-        "canvas note",
+        "note",
         "offline Monaco editing/save",
       ],
     }),

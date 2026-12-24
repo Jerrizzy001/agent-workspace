@@ -12,7 +12,7 @@ import {
 const VERB_LABELS: Record<ControllerVerb, { label: string; detail: string }> = {
   status: {
     label: "Read status",
-    detail: "Read this folder's sessions, notes and canvas positions",
+    detail: "Read this folder's sessions and notes",
   },
   "note.create": {
     label: "Create notes",
@@ -37,6 +37,8 @@ const VERB_LABELS: Record<ControllerVerb, { label: string; detail: string }> = {
       "Read only the conversation snapshots you explicitly connect to this session",
   },
 };
+// Card positions have no view in the app any more; older grants may still list it.
+const offered: ControllerVerb[] = CONTROLLER_VERBS.filter((verb) => verb !== "canvas.place");
 const EXPIRY = [15, 30, 60, 120, 240];
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -79,7 +81,7 @@ export function AgentControlButton({
         title={
           grant
             ? `Agent control is on until ${time(grant.expiresAt)}`
-            : "Let this session's agent use awctl on this folder's canvas"
+            : "Let this session's agent use awctl in this folder"
         }
         aria-pressed={!!grant}
         onClick={() => setOpen(true)}
@@ -114,7 +116,9 @@ function AgentControlDialog({
   close: () => void;
 }) {
   const api = window.workspace.agentControl!;
-  const [verbs, setVerbs] = useState<ControllerVerb[]>(GRANT_DEFAULTS.verbs);
+  const [verbs, setVerbs] = useState<ControllerVerb[]>(
+    GRANT_DEFAULTS.verbs.filter((verb) => offered.includes(verb)),
+  );
   const [minutes, setMinutes] = useState(GRANT_DEFAULTS.expiresInMinutes);
   const [openLimit, setOpenLimit] = useState(GRANT_DEFAULTS.openLimit);
   const [busy, setBusy] = useState(false);
@@ -156,8 +160,8 @@ function AgentControlDialog({
         </header>
         <p className="muted">
           Lets the program in this terminal run <code>awctl</code> to read this
-          folder's canvas and make the changes you allow below. It can't type
-          into terminals, end sessions, touch files or Git, or give itself more
+          folder's sessions and notes and make the changes you allow below. It
+          can't type into terminals, end sessions, touch files or Git, or give itself more
           access. While the grant lasts, other programs running as you could
           read it too.
         </p>
@@ -205,18 +209,17 @@ function AgentControlDialog({
                     "status",
                     "note.create",
                     "note.update",
-                    "canvas.place",
                   ])
                 }
               >
-                Organize this canvas
+                Read sessions and write notes
               </button>
             </div>
             <p>
               Permissions apply only to this session and folder. Review the
               selection below before granting.
             </p>
-            {CONTROLLER_VERBS.map((verb) => (
+            {offered.map((verb) => (
               <label key={verb} className="agent-control-verb">
                 <input
                   type="checkbox"

@@ -232,7 +232,7 @@ const result = {
 const openShell = async () => {
   if (await page.getByRole("button", { name: "New session", exact: true }).isVisible())
     await page.getByRole("button", { name: "New session", exact: true }).click();
-  await page.getByRole("button", { name: "Open Shell here", exact: true }).click();
+  await page.getByRole("button", { name: "Open a shell", exact: true }).click();
   await page.locator(".xterm-helper-textarea").waitFor();
   await page.waitForFunction(() =>
     [...document.querySelectorAll(".terminal-voice-bar button")].some(
@@ -353,7 +353,7 @@ try {
   );
 
   await command("project.add", { path: repo });
-  await page.getByRole("button", { name: "Open Shell here" }).waitFor();
+  await page.getByRole("button", { name: "Open a shell" }).waitFor();
   await openShell();
   const [first] = (await command("snapshot")).sessions;
 
@@ -578,19 +578,6 @@ try {
   await page.waitForFunction(() => !document.body.dataset.dictationMicrophone);
   checks.push("window blur stops dictation and releases the microphone");
 
-  // Canvas terminals carry the same labeled control beside their input.
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  const card = page.locator(".canvas-terminal").first();
-  await card.locator(".xterm-rows").waitFor();
-  await card.getByRole("button", { name: "Voice typing", exact: true }).click();
-  await card.locator(".dictation-indicator.compact .dictation-time").waitFor();
-  await page.screenshot({ path: path.join(shots, "dictation-canvas.png") });
-  await card.getByRole("button", { name: "Stop dictation" }).click();
-  await card.locator(".dictation-indicator").waitFor({ state: "detached" });
-  await page.waitForFunction(() => !document.body.dataset.dictationMicrophone);
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
-  checks.push("canvas voice bar starts and stops dictation");
-
   await page
     .getByRole("button", { name: "Voice typing settings", exact: true })
     .click();
@@ -689,7 +676,7 @@ try {
   await leftover.getByRole("button", { name: "Dismiss untyped text" }).click();
   await leftover.waitFor({ state: "detached" });
   // The original terminal did not receive phrase two either.
-  await page.locator(".session-tab:not(.active):not(.new-tab)").click();
+  await page.locator(".session-row:not(.selected)").first().click();
   await page.waitForFunction(() =>
     /world/i.test(document.querySelector(".xterm-rows")?.textContent || ""),
   );

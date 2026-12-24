@@ -10,6 +10,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { cleanupFixture } from "./fixture-cleanup.mjs";
+import { moreAction } from "./ui.mjs";
 
 // Recipient-first Claude -> Codex sharing. Both CLIs are disposable fixtures;
 // the Codex fixture executes the real awctl reader only after Enter is sent.
@@ -126,8 +127,7 @@ const dialog = page.getByRole("dialog", {
 });
 const close = () =>
   dialog.getByRole("button", { name: "Close", exact: true }).click();
-const open = () =>
-  page.getByRole("button", { name: "Connect agents", exact: true }).click();
+const open = () => moreAction(page, "Connect agents");
 try {
   await page.waitForFunction(() => !!window.workspace?.agentControl);
   const capabilities = (await snapshot()).capabilities;
@@ -138,7 +138,7 @@ try {
       "only the fixture CLI can run",
     );
   const project = await invoke("project.add", { path: repo });
-  await page.getByRole("button", { name: "Open Codex here", exact: true }).click();
+  await page.getByRole("button", { name: "Start Codex", exact: true }).click();
   await poll(
     async () => (await snapshot()).sessions.some((s) => s.provider === "codex"),
     "Codex launched",

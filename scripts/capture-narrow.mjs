@@ -67,7 +67,7 @@ try {
   page.setDefaultTimeout(20000);
   await page.waitForFunction(() => !!window.workspace);
   await page.evaluate((p) => window.workspace.invoke("project.add", { path: p }), repo);
-  await page.getByRole("button", { name: "Open Shell here", exact: true }).click();
+  await page.getByRole("button", { name: "Open a shell", exact: true }).click();
   await page.getByRole("button", { name: "Interrupt", exact: true }).waitFor();
   await page.waitForTimeout(600);
 
@@ -85,13 +85,11 @@ try {
 
     // 320px phone-width viewport.
     await page.setViewportSize({ width: 320, height: 640 });
+    // A narrow window opens on the inbox.
+    await shot(`${theme}-320-inbox`);
+    await page.locator(".session-row").first().click();
     await shot(`${theme}-320-terminal`);
-    const folders = page.getByRole("button", { name: /folders and sessions/i }).first();
-    if (await folders.isVisible().catch(() => false)) {
-      await folders.click();
-      await shot(`${theme}-320-drawer`);
-      await page.keyboard.press("Escape");
-    }
+    await page.locator(".back-button").click();
     await page.getByRole("button", { name: "Settings and connections" }).first().click().catch(() => {});
     await shot(`${theme}-320-settings`);
     await page.keyboard.press("Escape");
@@ -112,11 +110,11 @@ try {
     // Right-to-left document at full width.
     await page.evaluate(() => (document.documentElement.dir = "rtl"));
     await shot(`${theme}-rtl-terminal`);
-    for (const v of ["Board", "Canvas"]) {
+    for (const v of ["Files", "Notes"]) {
       await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: v, exact: true }).click();
       await shot(`${theme}-rtl-${v.toLowerCase()}`);
     }
-    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Terminals", exact: true }).click();
+    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Terminal", exact: true }).click();
     await page.getByRole("button", { name: "Settings and connections" }).first().click();
     await shot(`${theme}-rtl-settings`);
     await page.keyboard.press("Escape");

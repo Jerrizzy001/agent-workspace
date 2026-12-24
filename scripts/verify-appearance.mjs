@@ -11,6 +11,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { cleanupFixture } from "./fixture-cleanup.mjs";
+import { openSession, showInbox, tab } from "./ui.mjs";
 
 const fixture = await realpath(
   await mkdtemp(path.join(tmpdir(), "aw-appearance-")),
@@ -61,7 +62,7 @@ const settings = () =>
   page.getByRole("dialog", { name: "Settings and connections", exact: true });
 const openSettings = () =>
   page
-    .getByRole("button", { name: "Appearance settings", exact: true })
+    .getByRole("button", { name: "Settings and connections", exact: true })
     .click();
 const closeSettings = () =>
   settings()
@@ -95,7 +96,7 @@ let originalPid;
 try {
   await page.waitForFunction(() => !!window.workspace);
   await invoke("project.add", { path: repo });
-  await page.getByRole("button", { name: "Open Shell here", exact: true }).click();
+  await page.getByRole("button", { name: "Open a shell", exact: true }).click();
   await poll(
     () =>
       page.getByRole("button", { name: "Interrupt", exact: true }).isEnabled(),
@@ -112,10 +113,10 @@ try {
   );
   const initialWidth = (await terminal().boundingBox()).width;
   await page
-    .getByRole("button", { name: "Collapse folders and sessions", exact: true })
+    .getByRole("button", { name: "Hide inbox", exact: true })
     .click();
   await page
-    .getByRole("complementary", { name: "Folders and sessions", exact: true })
+    .getByRole("complementary", { name: "Inbox and folders", exact: true })
     .waitFor({ state: "hidden" });
   const sidebarCollapsedWidth = (await terminal().boundingBox()).width;
   assert.ok(sidebarCollapsedWidth > initialWidth + 200);
@@ -123,19 +124,16 @@ try {
   await poll(
     () =>
       page
-        .getByRole("button", { name: "Show folders and sessions", exact: true })
+        .getByRole("button", { name: "Show inbox", exact: true })
         .evaluate((el) => el === document.activeElement),
-    "focus moves to Show folders and sessions",
+    "focus moves to Show inbox",
   );
-  await page
-    .getByRole("button", { name: "Collapse files panel", exact: true })
-    .click();
-  await page
-    .getByRole("complementary", { name: "Files and changes", exact: true })
-    .waitFor({ state: "hidden" });
-  assert.ok(
-    (await terminal().boundingBox()).width > sidebarCollapsedWidth + 250,
-  );
+  // Another tab covers the terminal without remounting it.
+  await tab(page, "Files");
+  await page.getByRole("region", { name: "Files and changes" })
+    .waitFor();
+  assert.equal(await terminal().isVisible(), false);
+  await tab(page, "Terminal");
   assert.equal(
     await originalTerminal.evaluate(
       (el) =>
@@ -145,16 +143,10 @@ try {
   );
   assert.equal((await terminalText()).split("PRESERVED_INPUT").length - 1, 1);
   await page
-    .getByRole("button", { name: "Show folders and sessions", exact: true })
+    .getByRole("button", { name: "Show inbox", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "Toggle files panel", exact: true })
-    .click();
-  await page
-    .getByRole("complementary", { name: "Files and changes", exact: true })
-    .waitFor();
   checks.push(
-    "Both panel headers collapse; restore controls stay reachable; terminal expands without remounting or submitting its input",
+    "The inbox hides and comes back; the terminal expands, and Files covers it, without remounting or submitting its input",
   );
 
   await openSettings();
@@ -204,6 +196,7 @@ try {
     "Light and Dark update the existing terminal; System follows media changes; typed input and process identity are preserved",
   );
 
+  await tab(page, "Files");
   await page.getByRole("button", { name: "README.md", exact: true }).click();
   await page.locator(".monaco-editor .view-lines").waitFor();
   await page.locator(".monaco-editor .view-lines").click();
@@ -213,20 +206,16 @@ try {
   await page.keyboard.type("PRESERVED_EDITOR_DRAFT\n");
   const save = () => page.getByRole("button", { name: "Save", exact: true });
   await poll(() => save().isEnabled(), "editor dirty");
+  await tab(page, "Terminal");
   await page
-    .getByRole("button", { name: "Collapse files panel", exact: true })
-    .click();
-  await page
-    .getByRole("complementary", { name: "Files and changes", exact: true })
+    .getByRole("region", { name: "Files and changes" })
     .waitFor({ state: "hidden" });
   assert.deepEqual(
     dialogs,
     [],
-    "collapsing a dirty editor must not ask to discard it",
+    "leaving a dirty editor's tab must not ask to discard it",
   );
-  await page
-    .getByRole("button", { name: "Toggle files panel", exact: true })
-    .click();
+  await tab(page, "Files");
   await page.locator(".monaco-editor .view-lines").waitFor();
   assert.match(
     await page.locator(".monaco-editor .view-lines").textContent(),
@@ -262,15 +251,11 @@ try {
     await page.locator(".monaco-editor .view-lines").textContent(),
     /PRESERVED_EDITOR_DRAFT/,
   );
-  await page
-    .getByRole("button", { name: "Expand editor", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Collapse folders and sessions", exact: true })
-    .click();
-  assert.equal(
-    Math.round((await page.locator(".editor-expanded").boundingBox()).x),
-    16,
+  const besideInbox = (await page.locator(".review-view").boundingBox()).width;
+  await page.getByRole("button", { name: "Hide inbox", exact: true }).click();
+  assert.ok(
+    (await page.locator(".review-view").boundingBox()).width >
+      besideInbox + 200,
   );
   await page.screenshot({
     path: path.join(shots, "light-expanded-editor.png"),
@@ -285,44 +270,14 @@ try {
   );
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
   checks.push(
-    "Collapsing and restoring preserves unsaved editor text without a discard prompt; Monaco follows the theme; expanded editor uses the freed sidebar space",
+    "Changing tabs preserves unsaved editor text without a discard prompt; Monaco follows the theme; the editor uses the space the hidden inbox frees",
   );
 
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  await page.locator(".react-flow.light .canvas-terminal .xterm").waitFor();
-  await poll(
-    () => page.locator(".canvas-terminal .dictation-toggle").isEnabled(),
-    "canvas terminal attached",
-  );
-  await poll(
-    () =>
-      page
-        .locator(".canvas-terminal .xterm-rows")
-        .textContent()
-        .then((text) => text.includes("PRESERVED_INPUT")),
-    "canvas output restored",
-  );
-  const canvasTerminal = await page
-    .locator(".canvas-terminal .xterm")
-    .elementHandle();
-  await page.screenshot({ path: path.join(shots, "light-canvas.png") });
-  await openSettings();
-  await chooseTheme("Dark");
-  await closeSettings();
-  await page.locator(".react-flow.dark").waitFor();
-  assert.equal(await canvasTerminal.evaluate((el) => el.isConnected), true);
-  await openSettings();
-  await chooseTheme("Light");
-  await closeSettings();
-  checks.push(
-    "Canvas, its controls and embedded terminals follow appearance without restarting their terminal views",
-  );
-
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
+  await tab(page, "Terminal");
   await poll(
     () =>
       page.getByRole("button", { name: "Interrupt", exact: true }).isEnabled(),
-    "terminal attached after Canvas",
+    "terminal attached after Files",
   );
   assert.equal((await terminalText()).split("PRESERVED_INPUT").length - 1, 1);
   await page.locator(".session-view .xterm-helper-textarea").focus();
@@ -332,9 +287,6 @@ try {
       (await terminalText()).split("PRESERVED_INPUT").length - 1 === 2,
     "draft executes once after explicit Enter",
   );
-  await page
-    .getByRole("button", { name: "Collapse files panel", exact: true })
-    .click();
   await page.screenshot({
     path: path.join(shots, "light-panels-collapsed.png"),
   });
@@ -344,19 +296,19 @@ try {
   watch();
   await page.waitForFunction(() => !!window.workspace);
   await page
-    .getByRole("button", { name: "Show folders and sessions", exact: true })
+    .getByRole("button", { name: "Show inbox", exact: true })
     .waitFor();
   assert.equal(await theme(), "light");
   await page
-    .getByRole("complementary", { name: "Folders and sessions", exact: true })
+    .getByRole("complementary", { name: "Inbox and folders", exact: true })
     .waitFor({ state: "hidden" });
   await page
-    .getByRole("complementary", { name: "Files and changes", exact: true })
+    .getByRole("region", { name: "Files and changes" })
     .waitFor({ state: "hidden" });
   assert.equal(pid(original), originalPid);
   assert.equal((await snapshot()).sessions[0].generation, original.generation);
   checks.push(
-    "Appearance and both collapsed-panel choices survive quit/reopen; the same shell PID and generation remain alive",
+    "Appearance and the hidden inbox survive quit/reopen; the same shell PID and generation remain alive",
   );
 
   const native = await app.browserWindow(page);
@@ -365,36 +317,20 @@ try {
     w.setContentSize(390, 780);
   });
   await page.waitForFunction(() => innerWidth === 390);
-  await page
-    .getByRole("button", { name: "Open folders and sessions", exact: true })
-    .click();
-  await poll(
-    async () =>
-      (
-        await page
-          .getByRole("complementary", {
-            name: "Folders and sessions",
-            exact: true,
-          })
-          .boundingBox()
-      ).x >= 0,
-    "mobile drawer opens despite desktop collapse preference",
-  );
-  await page.locator(".drawer-close").click();
-  await page.waitForFunction(
-    () => document.querySelector(".sidebar").getBoundingClientRect().right <= 0,
-  );
-  await page
-    .locator(".mobile-navigation")
-    .getByRole("button", { name: "Files", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Collapse files panel", exact: true })
-    .click();
-  await page.locator(".session-view").waitFor();
+  // One thing at a time: the inbox, or the page.
+  const inbox = page.getByRole("complementary", { name: "Inbox and folders" });
+  await showInbox(page);
+  await inbox.waitFor();
+  assert.equal(await page.locator(".main").isVisible(), false);
+  await openSession(page);
+  await inbox.waitFor({ state: "hidden" });
+  await tab(page, "Files");
+  await page.getByRole("button", { name: "README.md", exact: true }).waitFor();
+  await tab(page, "Terminal");
+  await terminal().waitFor();
   await page.screenshot({ path: path.join(shots, "light-mobile-layout.png") });
   checks.push(
-    "The narrow layout still opens its folder drawer and returns from Files to Terminal when desktop panels were saved collapsed",
+    "The narrow layout shows the inbox or one page, even when the desktop inbox was saved hidden",
   );
   assert.deepEqual(errors, []);
   assert.deepEqual(dialogs, []);

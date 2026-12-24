@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { webkit } from "playwright";
 import { cleanupFixture } from "./fixture-cleanup.mjs";
+import { folderTab, openSession } from "./ui.mjs";
 
 const fixture = await mkdtemp(path.join(tmpdir(), "aw-mobile-webkit-"));
 const repo = path.join(fixture, "phone-webkit");
@@ -116,11 +117,7 @@ try {
   checks.push(
     "WebKit phone viewport pairs over HTTPS with Secure HttpOnly SameSite cookie and same-origin WSS under CSP",
   );
-  await page
-    .getByRole("navigation", { name: "Workspace navigation" })
-    .getByRole("button", { name: "Board", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await folderTab(page, "Tasks");
   await page.getByRole("button", { name: "New task", exact: true }).click();
   await page
     .getByPlaceholder("What do you want to work on?")
@@ -171,6 +168,7 @@ try {
   );
   await page.reload();
   await page.getByText("Connected to workspace", { exact: true }).waitFor();
+  await openSession(page);
   await poll(
     () =>
       page.getByRole("button", { name: "Focus terminal keyboard" }).isEnabled(),
@@ -188,7 +186,7 @@ try {
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForFunction(
     () =>
-      document.querySelector(".mobile-navigation").getBoundingClientRect()
+      document.querySelector(".page-tabs").getBoundingClientRect()
         .bottom <=
       innerHeight + 1,
   );

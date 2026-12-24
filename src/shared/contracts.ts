@@ -70,7 +70,7 @@ export interface Session {
   title?: string;
   /** Incremented on every rename; `session.rename` must name the current one. */
   titleRevision?: number;
-  /** Hidden from Canvas only; the session keeps running. */
+  /** Archived: kept out of the inbox once it has ended. */
   canvasHidden?: boolean;
   /** Session-board lane chosen by the owner; absent shows a default lane. */
   lane?: string;
@@ -650,12 +650,15 @@ export type MenuAction =
   | "settings"
   | "open-folder"
   | "palette"
+  | "new-session"
   | "new-task"
-  | "view-terminals"
-  | "view-board"
-  | "view-canvas"
-  | "toggle-sidebar"
-  | "toggle-files";
+  | "next-waiting"
+  | "view-terminal"
+  | "view-changes"
+  | "view-files"
+  | "view-tasks"
+  | "view-notes"
+  | "toggle-sidebar";
 /** One entry of a native right-click menu; `id` comes back when chosen. */
 export type ContextMenuItem =
   | { id: string; label: string; enabled?: boolean; danger?: boolean }
@@ -689,8 +692,8 @@ export interface WorkspaceAPI {
   onMenu?: (listener: (action: MenuAction) => void) => () => void;
   /** Desktop only: shows a native right-click menu; resolves the chosen id or null. */
   contextMenu?: (items: ContextMenuItem[]) => Promise<string | null>;
-  /** Desktop macOS only: the window uses an inset title bar and a
-   *  translucent sidebar, so the page draws its own toolbar. */
+  /** Desktop macOS only: the window uses an inset title bar, so the page
+   *  draws its own. */
   windowChrome?: "mac-inset";
   /** Desktop only: keeps native window materials in the app's appearance. */
   setWindowAppearance?: (mode: "light" | "dark" | "system") => void;

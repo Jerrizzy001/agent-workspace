@@ -124,7 +124,6 @@ export function FolderBrowser({
     <section className="folder-home" aria-labelledby="folder-home-title">
       <header className="folder-home-head">
         <div>
-          <p className="eyebrow">Start here</p>
           <h1 id="folder-home-title">Open a folder to work in</h1>
           <p className="lede">
             Pick a project folder below. Claude, Codex and a shell then open

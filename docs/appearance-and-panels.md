@@ -1,5 +1,7 @@
 # Layout and appearance — 0.4.3
 
+> **Later change:** the interface was rebuilt around an inbox, and the Canvas, session board and side panels described here are gone. This page records its version; [design.md](design.md) describes the current interface.
+
 Verified 2026-11-03 on macOS arm64, branch `codex/ux-repair`.
 
 The folders/session sidebar previously had no desktop collapse action. Files could be hidden only from the top toolbar, and hiding an open editor unmounted it. App, terminal, editor and Canvas colors were fixed to dark palettes.

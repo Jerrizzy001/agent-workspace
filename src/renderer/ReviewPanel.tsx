@@ -6,10 +6,8 @@ import {
   Save,
   GitCommitHorizontal,
   Check,
-  Minus,
-  PanelRightClose,
-  Maximize2,
-  Minimize2,
+  ArrowUp,
+  X,
   Sparkles,
 } from "lucide-react";
 import {
@@ -27,6 +25,7 @@ import type {
   Worktree,
 } from "../shared/contracts";
 import { isRemoteBrowser } from "./remote";
+import { NARROW } from "./layout";
 const Editor = lazy(() => import("./editor"));
 
 export interface ReviewSummary {
@@ -36,8 +35,8 @@ export interface ReviewSummary {
   message?: string;
 }
 type Props = {
-  collapsed?: boolean;
-  onCollapse?: () => void;
+  /** The part shown; `null` hides the panel but keeps its open file. */
+  tab: "changes" | "files" | "worktrees" | null;
   project: Project;
   worktreePath?: string;
   report: (e: unknown) => void;
@@ -57,6 +56,16 @@ type Props = {
     provider?: "claude" | "codex" | "shell",
   ) => void;
 };
+const gitWords: Record<string, string> = {
+  M: "edited",
+  A: "new",
+  D: "deleted",
+  R: "renamed",
+  C: "copied",
+  T: "retyped",
+  U: "conflict",
+  "?": "new",
+};
 /** Keeps the old object when nothing changed, so a quiet read redraws nothing. */
 const unchanged = <T,>(current: T, next: T) =>
   JSON.stringify(current) === JSON.stringify(next) ? current : next;
@@ -72,8 +81,7 @@ function gitProblem(reason: unknown) {
   return "Git review is unavailable for this folder: " + text;
 }
 export function ReviewPanel({
-  collapsed = false,
-  onCollapse,
+  tab,
   project,
   worktreePath,
   report,
@@ -91,7 +99,7 @@ export function ReviewPanel({
   const refreshTicket = useRef(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [tab, setTab] = useState<"changes" | "files" | "worktrees">("files");
+  const collapsed = tab === null;
   const [status, setStatus] = useState<GitStatus>({ branch: "", files: [] });
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [ownDirectory, setOwnDirectory] = useState("");
@@ -103,7 +111,6 @@ export function ReviewPanel({
   summary.current = onSummary;
   const [selected, setSelected] = useState<FileContent | null>(null);
   const [content, setContent] = useState("");
-  const [expanded, setExpanded] = useState(false);
   const [diff, setDiff] = useState("");
   /** What the open diff shows, to read it again when files change. */
   const [diffOf, setDiffOf] = useState({ path: "", staged: false });
@@ -329,18 +336,62 @@ export function ReviewPanel({
       report(e);
     }
   }
-  async function stage(path: string, staged: boolean) {
-    try {
-      await window.workspace.invoke(staged ? "git.unstage" : "git.stage", {
-        ...scope,
-        paths: [path],
+  // Files and Changes each start from their list; unsaved edits stay open.
+  const lastTab = useRef(tab);
+  const shownFirst = useRef(false);
+  useEffect(() => {
+    if (!tab || lastTab.current === tab) return;
+    lastTab.current = tab;
+    shownFirst.current = false;
+    if (selected && content !== selected.content) return;
+    request.current++;
+    setSelected(null);
+    setDiff("");
+  }, [tab, selected, content]);
+  // Reviewing starts with the first change already open beside the list.
+  useEffect(() => {
+    const first = status.files[0];
+    if (tab !== "changes" || shownFirst.current || selected || diff || !first)
+      return;
+    shownFirst.current = true;
+    if (!window.matchMedia(NARROW).matches) void openChange.current(first);
+  }, [tab, status.files, selected, diff]);
+  /** Ticks answer at once; Git runs them in order and has the last word. */
+  const [ticking, setTicking] = useState<Record<string, boolean>>({});
+  const staging = useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = useRef(0);
+  function stage(paths: string[], staged: boolean) {
+    setTicking((current) => ({
+      ...current,
+      ...Object.fromEntries(paths.map((path) => [path, !staged])),
+    }));
+    waiting.current++;
+    const run = staging.current
+      .then(() =>
+        window.workspace.invoke(staged ? "git.unstage" : "git.stage", {
+          ...scope,
+          paths,
+        }),
+      )
+      .then(() => {
+        // The change being read moved into or out of the commit: follow it.
+        const open = diffRef.current;
+        if (open.text && paths.includes(open.path))
+          return showDiff(open.path, !staged);
+      })
+      .catch(report)
+      .then(() => {
+        if (!--waiting.current)
+          return refresh().finally(() => {
+            if (!waiting.current) setTicking({});
+          });
       });
-      await refresh();
-    } catch (e) {
-      report(e);
-    }
+    staging.current = run;
+    return run;
   }
   async function commit() {
+    // What was just ticked is part of this commit.
+    await staging.current;
     try {
       if (draftRef.current && window.workspace.assist) {
         const { stagedHash } = await window.workspace.assist.stagedHash(scope);
@@ -358,6 +409,10 @@ export function ReviewPanel({
       setMessage("");
       setDraftSource(null);
       setDraftStale(false);
+      if (!selected) {
+        shownFirst.current = false;
+        setDiff("");
+      }
       await refresh();
     } catch (e) {
       report(e);
@@ -378,110 +433,118 @@ export function ReviewPanel({
       report(e);
     }
   }
-  const stagedCount = status.files.filter(
-    (f) => f.index !== " " && f.index !== "?",
-  ).length;
+  const isStaged = (f: GitStatus["files"][number]) =>
+    f.index !== " " && f.index !== "?";
+  const stagedCount = status.files.filter(isStaged).length;
+  const openChange = useRef(
+    async (_file: GitStatus["files"][number]) => {},
+  );
+  openChange.current = async (file) => {
+    const staged = ticking[file.path] ?? isStaged(file);
+    // A tick made just before is still on its way to Git.
+    await staging.current;
+    await showDiff(file.path, staged, !staged && file.working === "?");
+  };
   const shownPath = selected?.path || diffOf.path;
   return (
-    <aside
-      className={"review-panel" + (collapsed ? " panel-collapsed" : "")}
+    <section
+      className={
+        "review-panel" +
+        (collapsed ? " panel-collapsed" : "") +
+        (tab === "worktrees" ? " single" : "") +
+        (selected || diff ? " has-view" : "")
+      }
       aria-label="Files and changes"
     >
-      <div className="panel-tabs">
-        {(["files", "changes", "worktrees"] as const).map((t) => (
-          <button
-            key={t}
-            className={tab === t ? "active" : ""}
-            aria-pressed={tab === t}
-            aria-label={
-              t === "changes" && status.files.length
-                ? `Changes, ${status.files.length} changed`
-                : undefined
-            }
-            onClick={() => setTab(t)}
-          >
-            {t === "files"
-              ? "Files"
-              : t === "changes"
-                ? "Changes"
-                : "Worktrees"}
-            {t === "changes" && status.files.length ? (
-              <span className="tab-count">{status.files.length}</span>
-            ) : null}
-          </button>
-        ))}
-        <button
-          className="icon-button"
-          onClick={() => void refresh()}
-          aria-label="Refresh files and git"
-        >
-          <RefreshCw size={14} />
-        </button>
-        {onCollapse && !selected && !diff ? (
-          <button
-            className="icon-button panel-collapse"
-            aria-label="Collapse files panel"
-            title="Collapse files panel"
-            onClick={onCollapse}
-          >
-            <PanelRightClose size={16} />
-          </button>
-        ) : null}
-      </div>
-      <div className="branch-line">
-        <span className={"tiny-dot" + (loadError ? " neutral" : "")} />
-        {loadError ? "No Git review" : status.branch || "Repository"}
-        {loadError ? null : (
-          <span className="muted">{status.files.length} changed</span>
-        )}
-      </div>
+      <div className="review-list">
       {tab === "changes" ? (
         <>
+          {status.files.length ? (
+            <div className="include-all">
+              <label>
+              <input
+                type="checkbox"
+                aria-label="Include every change"
+                checked={stagedCount === status.files.length}
+                ref={(box) => {
+                  if (box)
+                    box.indeterminate =
+                      stagedCount > 0 && stagedCount < status.files.length;
+                }}
+                onChange={(event) =>
+                  void stage(
+                    status.files
+                      .filter((f) => isStaged(f) !== event.target.checked)
+                      .map((f) => f.path),
+                    !event.target.checked,
+                  )
+                }
+              />
+              {status.files.length}{" "}
+              {status.files.length === 1 ? "file changed" : "files changed"}
+              </label>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => void refresh()}
+                aria-label="Refresh files and git"
+                title="Read again from disk"
+              >
+                <RefreshCw size={14} />
+              </button>
+            </div>
+          ) : null}
           <div className="file-list">
-            {loading || loadError ? (
+            {(loading && !status.files.length) || loadError ? (
               <div className="quiet-empty">
                 {loading ? "Reading working tree…" : loadError}
               </div>
             ) : status.files.length === 0 ? (
               <div className="quiet-empty">
-                <Check size={20} />
-                <p>Working tree is clean</p>
+                <p>Nothing has changed since the last commit.</p>
               </div>
             ) : (
               status.files.map((file) => {
-                const staged = file.index !== " " && file.index !== "?";
+                const staged = isStaged(file);
+                const ticked = ticking[file.path] ?? staged;
+                const code = staged ? file.index : file.working;
                 return (
-                  <div className="file-row" key={file.path}>
+                  <div
+                    className={
+                      "file-row" + (shownPath === file.path ? " selected" : "")
+                    }
+                    key={file.path}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Include ${file.path}`}
+                      title={ticked ? "Leave out of the commit" : "Commit this"}
+                      checked={ticked}
+                      onChange={() => void stage([file.path], ticked)}
+                    />
                     <button
-                      onClick={() =>
-                        void showDiff(
-                          file.path,
-                          staged,
-                          file.index === "?" || file.working === "?",
-                        )
-                      }
+                      title={file.path}
+                      aria-label={`${file.path}, ${gitWords[code] ?? "changed"}`}
+                      onClick={() => void openChange.current(file)}
                     >
-                      <span className={"git-code " + (staged ? "staged" : "")}>
-                        {staged ? file.index : file.working}
+                      <span className="file-name">
+                        {file.path.split("/").pop()}
+                        <small>
+                          {file.path.split("/").slice(0, -1).join("/")}
+                        </small>
                       </span>
-                      <span>{file.path}</span>
+                      <span className="git-code">{gitWords[code]}</span>
                     </button>
                     {staged && file.working !== " " ? (
                       <button
-                        className="icon-button"
-                        title="View unstaged changes"
+                        className="button ghost small"
+                        title="It changed again after you included it. View what is not included."
+                        aria-label={`View later changes to ${file.path}`}
                         onClick={() => void showDiff(file.path, false)}
                       >
-                        W
+                        Edited since
                       </button>
                     ) : null}
-                    <button
-                      className="icon-button"
-                      aria-label={(staged ? "Unstage " : "Stage ") + file.path}
-                      onClick={() => void stage(file.path, staged)}
-                    >
-                      {staged ? <Minus size={13} /> : <Check size={13} />}
-                    </button>
                   </div>
                 );
               })
@@ -522,17 +585,21 @@ export function ReviewPanel({
               </button>
             ) : null}
             <button
-              className="secondary full"
+              className="button primary full"
               disabled={!message.trim() || !stagedCount}
               title={
-                stagedCount
-                  ? undefined
-                  : "Stage a file first: use the check mark beside it"
+                !stagedCount
+                  ? "Tick the files to commit first"
+                  : !message.trim()
+                    ? "Write a message first"
+                    : undefined
               }
               onClick={() => void commit()}
             >
               <GitCommitHorizontal size={14} />
-              Commit staged changes
+              {stagedCount
+                ? `Commit ${stagedCount} ${stagedCount === 1 ? "file" : "files"}`
+                : "Commit"}
             </button>
           </div>
         </>
@@ -541,6 +608,7 @@ export function ReviewPanel({
         <>
           <div className="directory-line">
             <button
+              className="icon-button"
               aria-label="Up one folder"
               onClick={() => {
                 if (canDiscard())
@@ -548,12 +616,20 @@ export function ReviewPanel({
               }}
               disabled={!directory}
             >
-              ↑
+              <ArrowUp size={15} />
             </button>
             <span title={directory || "/"}>
               {project.name}
               {directory ? "/" + directory : ""}
             </span>
+            <button
+              className="icon-button"
+              onClick={() => void refresh()}
+              aria-label="Refresh files and git"
+              title="Read again from disk"
+            >
+              <RefreshCw size={14} />
+            </button>
           </div>
           {onLaunchDirectory &&
           !worktreePath &&
@@ -576,7 +652,9 @@ export function ReviewPanel({
             ) : null}
             {files.map((file) => (
               <button
-                className="tree-entry"
+                className={
+                  "tree-entry" + (selected?.path === file.path ? " selected" : "")
+                }
                 key={file.path}
                 onClick={() => void open(file)}
               >
@@ -600,8 +678,8 @@ export function ReviewPanel({
       {tab === "worktrees" ? (
         <>
           <p className="files-hint">
-            Worktrees give each agent an isolated copy of this repository.
-            Choose where to open files or start an agent below.
+            A worktree is a separate copy of this repository on its own branch,
+            so agents can work side by side without touching your main folder.
           </p>
           <div className="worktree-list">
             {worktrees.map((tree) => (
@@ -728,10 +806,11 @@ export function ReviewPanel({
                 </span>
               </label>
             ) : null}
-            <button className="secondary full">Create worktree</button>
+            <button className="button primary">Create worktree</button>
           </form>
         </>
       ) : null}
+      </div>
       {suggesting ? (
         <AssistCommitDialog
           scope={scope}
@@ -753,9 +832,7 @@ export function ReviewPanel({
         />
       ) : null}
       {selected || diff ? (
-        <div
-          className={"editor-overlay" + (expanded ? " editor-expanded" : "")}
-        >
+        <div className="review-view">
           <header>
             <span title={shownPath}>
               <span className="editor-file-name">
@@ -767,36 +844,18 @@ export function ReviewPanel({
                 </span>
               ) : null}
               {!selected ? (
-                <small>{diffOf.staged ? " · Staged" : " · Not staged"}</small>
+                <small>{diffOf.staged ? "In the commit" : "Not in the commit"}</small>
               ) : null}
               {selected ? (
                 <small role="status">
-                  {content === selected.content ? " · Saved" : " · Unsaved"}
+                  {content === selected.content ? "Saved" : "Unsaved"}
                 </small>
               ) : null}
             </span>
             <div>
-              {onCollapse ? (
-                <button
-                  className="icon-button"
-                  aria-label="Collapse files panel"
-                  title="Collapse files panel"
-                  onClick={onCollapse}
-                >
-                  <PanelRightClose size={16} />
-                </button>
-              ) : null}
-              <button
-                className="icon-button"
-                onClick={() => setExpanded((v) => !v)}
-                aria-label={expanded ? "Restore editor panel" : "Expand editor"}
-                title={expanded ? "Restore editor panel" : "Expand editor"}
-              >
-                {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-              </button>
               {selected ? (
                 <button
-                  className="secondary"
+                  className="button small"
                   disabled={content === selected.content}
                   onClick={() => void save()}
                 >
@@ -831,7 +890,7 @@ export function ReviewPanel({
                 }}
                 aria-label="Close editor"
               >
-                ×
+                <X size={16} />
               </button>
             </div>
           </header>
@@ -848,7 +907,13 @@ export function ReviewPanel({
             />
           </Suspense>
         </div>
-      ) : null}
-    </aside>
+      ) : collapsed || tab === "worktrees" ? null : (
+        <p className="review-view review-empty">
+          {tab === "changes"
+            ? "Choose a file to see what changed."
+            : "Choose a file to read or edit it."}
+        </p>
+      )}
+    </section>
   );
 }

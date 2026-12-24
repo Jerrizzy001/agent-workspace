@@ -12,6 +12,7 @@ import path from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 import { cleanupFixture } from "./fixture-cleanup.mjs";
+import { folderTab, moreAction, openSession, tab } from "./ui.mjs";
 
 // Interactive regression of the audited workflow. Only disposable files and
 // fixture providers are used; no login, real model call or public listener.
@@ -115,7 +116,7 @@ try {
     .getByRole("button", { name: "Open this folder", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Open Shell here", exact: true })
+    .getByRole("button", { name: "Open a shell", exact: true })
     .click();
   await type("printf 'UX_SHELL_READY\\n'");
   await page.waitForFunction(() =>
@@ -132,6 +133,7 @@ try {
     "Folder path navigation and one-click shell; typed output; persistent session rename",
   );
 
+  await tab(page, "Files");
   await page.getByRole("button", { name: "README.md", exact: true }).click();
   const editor = page.locator(".monaco-editor textarea");
   await editor.waitFor();
@@ -150,17 +152,15 @@ try {
       "Saved using the keyboard\n",
     "keyboard save",
   );
-  await page.getByRole("button", { name: "Expand editor" }).click();
-  assert.ok((await page.locator(".editor-overlay").boundingBox()).width > 700);
-  await capture("01-expanded-editor");
+  await capture("01-editor");
   await page.getByRole("button", { name: "Close editor" }).click();
-  checks.push("Command/Ctrl-S writes the file; editor expands; Saved feedback");
+  checks.push("Command/Ctrl-S writes the file; Saved feedback");
 
   assert.equal((await snapshot()).capabilities.find(c => c.name === "claude").detail, path.join(bin, "claude"), "only the fixture provider may be launched");
   // With a session open, "+" brings the Launchpad back.
   if (await page.getByRole("button", { name: "New session", exact: true }).isVisible())
     await page.getByRole("button", { name: "New session", exact: true }).click();
-  await page.getByRole("button", { name: "Open Claude here", exact: true }).click();
+  await page.getByRole("button", { name: "Start Claude", exact: true }).click();
   await page.locator('.session-view[aria-label="Claude session"]').waitFor();
   source = (await snapshot()).sessions.find((s) => s.provider === "claude");
   await type("A context example for the connected agent");
@@ -175,13 +175,13 @@ try {
     .locator(".session-view")
     .getByText("Turn failed", { exact: true })
     .waitFor();
-  await page.getByText("More actions", { exact: true }).click();
+  await page.locator(".session-more summary").click();
   assert.equal(
     await page.getByRole("button", { name: "Branch", exact: true }).isEnabled(),
     true,
   );
   await capture("02a-failed-turn-recovery");
-  await page.getByText("More actions", { exact: true }).click();
+  await page.locator(".session-more summary").click();
   await type("Continue with the shared context example");
   await poll(
     async () =>
@@ -196,17 +196,9 @@ try {
   checks.push(
     "A failed Claude turn visibly reports Turn failed, permits branching, and returns to Ready after another fixture turn",
   );
-  await invoke("layout.save", { projectId: project.id, positions: { [receiver.id]: { x: 0, y: 500 }, [source.id]: { x: 680, y: 500 } } });
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  await page.waitForFunction(() => {
-    const view = document.querySelector(".canvas-flow")?.getBoundingClientRect();
-    const nodes = [...document.querySelectorAll(".react-flow__node")];
-    return view && nodes.length === 2 && nodes.every(n => { const b = n.getBoundingClientRect(); return b.top >= view.top && b.bottom <= view.bottom + 1; });
-  });
-  checks.push("An existing saved canvas layout is fitted after the flow initializes; cards start within the visible canvas");
-  await page
-    .getByRole("button", { name: "Connect agents", exact: true })
-    .click();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("Connect agents");
+  await page.keyboard.press("Enter");
   const choose = page.getByRole("dialog", { name: "Choose source agent" });
   await focusCheck(choose);
   await choose.getByRole("button", { name: "Claude", exact: true }).click();
@@ -252,31 +244,15 @@ try {
     0,
     "insertion does not submit the command",
   );
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  await page.locator(".react-flow__edge").waitFor();
-  await page.getByRole("button", { name: /Snapshot · not read yet/ }).waitFor();
-  await poll(
-    () =>
-      page
-        .getByText("Connecting terminal…", { exact: true })
-        .count()
-        .then((n) => n === 0),
-    "canvas terminals attached",
-  );
-  await page.waitForFunction(() => {
-    const view = document.querySelector(".canvas-flow")?.getBoundingClientRect();
-    return view && [...document.querySelectorAll(".react-flow__node")].every(n => { const b = n.getBoundingClientRect(); return b.top >= view.top && b.bottom <= view.bottom + 1; });
-  });
-  await capture("02-connected-canvas");
   await page.evaluate(
     (id) => window.workspace.agentControl.revoke({ sessionId: id }),
     receiver.id,
   );
-  await page.getByRole("button", { name: /Reading paused/ }).click();
+  await openSession(page, "Claude");
+  await moreAction(page, "Connect agents");
   await links.getByRole("button", { name: "Enable recipient reading" }).click();
   await links.getByText(/Reading enabled for Receiver/).waitFor();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /Snapshot · not read yet/ }).waitFor();
   assert.equal(
     (await invoke("transcript.list", { sessionId: source.id })).length,
     1,
@@ -284,7 +260,7 @@ try {
   );
 
   checks.push(
-    "Canvas source chooser → preview → explicit consent → directed connection; minimal read permission; instructions insert without submitting; keyboard focus containment",
+    "Source chooser → preview → explicit consent → connection; minimal read permission; instructions insert without submitting; keyboard focus containment",
   );
 
   await page
@@ -305,25 +281,24 @@ try {
       (await invoke("transcript.list", { sessionId: source.id }))[0].reads > 0,
     "recipient reads snapshot",
   );
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  await page.getByText(/Snapshot · read [1-9]/).waitFor();
-  await page.getByRole("button", { name: /Snapshot · read [1-9]/ }).click();
+  await openSession(page, "Claude");
+  await moreAction(page, "Connect agents");
   await links.getByRole("button", { name: "Revoke", exact: true }).click();
   await page.keyboard.press("Escape");
   await poll(
-    () =>
-      page
-        .locator(".react-flow__edge")
-        .count()
-        .then((n) => n === 0),
-    "revoked edge removed",
+    async () =>
+      (await invoke("transcript.list", { sessionId: source.id })).every(
+        (l) => l.revokedAt,
+      ),
+    "connection revoked",
   );
   checks.push(
-    "Recipient reads only its linked snapshot; Canvas shows reads; revocation removes connection",
+    "Recipient reads only its linked snapshot; revocation ends the connection",
   );
 
+  await tab(page, "Notes");
   await page.getByRole("button", { name: "Add note", exact: true }).click();
-  const note = page.getByRole("textbox", { name: "Canvas note" });
+  const note = page.getByRole("textbox", { name: /^Text of / });
   await note.fill("A durable planning note");
   await note.press("Tab");
   await poll(
@@ -338,39 +313,22 @@ try {
       ).some((n) => n.body === "A durable planning note"),
     "note save",
   );
-  await page
-    .getByRole("button", { name: "Actions for Note", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Rename", exact: true }).click();
-  await page.getByRole("textbox", { name: "Card name" }).fill("Plan");
-  await page.getByRole("button", { name: "Save name" }).click();
-  await page
-    .getByRole("button", { name: "Actions for Plan", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Archive note" }).click();
+  await page.getByLabel("Note title").fill("Plan");
+  await page.getByLabel("Note title").press("Enter");
+  await page.getByRole("button", { name: "Archive Plan" }).click();
   await poll(
     async () => (await snapshot()).notes[0].archived === true,
     "note archived",
   );
-  await page.getByRole("button", { name: "Undo removal" }).click();
+  await page.getByRole("button", { name: /^Archived notes/ }).click();
+  await page.getByRole("button", { name: "Restore Plan" }).click();
   await note.waitFor();
   assert.equal(await note.inputValue(), "A durable planning note");
-  await page.getByRole("button", { name: "Actions for Plan", exact: true }).click();
-  for (let i=0; i<5; i++) await page.getByRole("button", { name: "Up", exact: true }).click();
-  await page.getByRole("button", { name: "Fit View", exact: true }).click();
-  await page.getByRole("button", { name: "Actions for Plan", exact: true }).click();
-  await page.waitForFunction(() => {
-    const cards = [...document.querySelectorAll(".react-flow__node")].map(n => ({ n, b: n.getBoundingClientRect() }));
-    const note = cards.find(c => c.n.querySelector(".canvas-note"));
-    return note && cards.filter(c => c !== note).every(c => note.b.bottom <= c.b.top || note.b.top >= c.b.bottom || note.b.right <= c.b.left || note.b.left >= c.b.right);
-  });
-  await capture("03-canvas-note-restored");
   checks.push(
-    "Canvas note editing, rename, archive, undo and keyboard move controls preserve the body",
+    "Note editing, rename, archive and restore preserve the body",
   );
 
-  await page.getByRole("button", { name: "Board", exact: true }).click();
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await folderTab(page, "Tasks");
   await page.getByRole("button", { name: "New task", exact: true }).click();
   await page
     .getByRole("textbox", { name: "Task name" })
@@ -498,7 +456,7 @@ try {
     .getByRole("combobox", { name: "Search folders, sessions and commands" })
     .fill("connect");
   await page
-    .getByRole("option", { name: /Connect agents · share context/ })
+    .getByRole("option", { name: /Connect agents, share/ })
     .waitFor();
   await capture("08-command-search");
   await page.keyboard.press("Escape");
@@ -533,7 +491,7 @@ try {
   checks.push(
     "Final output appears immediately on exit without switching views or stale attach errors",
   );
-  await page.getByRole("button", { name: "Worktrees", exact: true }).click();
+  await folderTab(page, "Worktrees");
   await page.getByLabel("New worktree branch").fill("ux/isolated");
   await page
     .getByRole("button", { name: "Create worktree", exact: true })

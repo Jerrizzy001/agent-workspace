@@ -1,5 +1,7 @@
 # Current handoff: 0.4.3 layout and appearance
 
+> **Later change:** the interface was rebuilt around an inbox, and the Canvas, session board and side panels described here are gone. This page records its version; [design.md](design.md) describes the current interface.
+
 The latest change is described in [appearance-and-panels.md](appearance-and-panels.md). Earlier 0.4.x changes are documented in [transcript-connect.md](transcript-connect.md) and [voice-typing.md](voice-typing.md). The audit repairs are in [ux-repairs.md](ux-repairs.md), with their validation in [release-evidence.md](release-evidence.md). The schema remains 9. The sections below record the earlier 0.3.0 feature handoff; do not use their old platform-validation statements as current evidence.
 
 ---

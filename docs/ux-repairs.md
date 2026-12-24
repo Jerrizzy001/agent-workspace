@@ -1,5 +1,7 @@
 # Agent Workspace 0.4.0: end-to-end UX repairs
 
+> **Later change:** the interface was rebuilt around an inbox, and the Canvas, session board and side panels described here are gone. This page records its version; [design.md](design.md) describes the current interface.
+
 The November 1 desktop audit identified 12 findings; the repaired build was completed on November 2. This release connects the existing capabilities into a usable daily workflow and fixes the observed state, history, keyboard and sizing defects. The changes were implemented and reviewed by the primary agent, without subagents or live model-generation calls.
 
 ## Findings and changes

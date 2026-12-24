@@ -52,10 +52,10 @@ for (const theme of ["dark", "light"]) {
       page.getByRole("navigation", { name: "Views" }).getByRole("button", { name, exact: true }).click();
 
     await page.evaluate((p) => window.workspace.invoke("project.add", { path: p }), repo);
-    await page.getByRole("button", { name: "Open Shell here", exact: true }).waitFor();
-    await shot("01-launchpad");
+    await page.getByRole("button", { name: "Open a shell", exact: true }).waitFor();
+    await shot("01-start");
 
-    await page.getByRole("button", { name: "Open Shell here", exact: true }).click();
+    await page.getByRole("button", { name: "Open a shell", exact: true }).click();
     await page.getByRole("button", { name: "Interrupt", exact: true }).waitFor();
     await page.waitForFunction(() =>
       document.querySelector(".session-view .xterm-rows")?.textContent?.includes("$"),
@@ -85,11 +85,12 @@ for (const theme of ["dark", "light"]) {
       );
     }
 
-    await view("Board");
-    await shot("03-board");
-    await view("Canvas");
-    await shot("04-canvas");
-    await view("Terminals");
+    await view("Files");
+    await shot("03-files");
+    await page.locator(".session-view .page-meta .text-button").click();
+    await view("Tasks");
+    await shot("04-tasks");
+    await page.locator(".session-row").first().click();
 
     const openSettings = () =>
       page.getByRole("button", { name: "Settings and connections", exact: true }).first().click();

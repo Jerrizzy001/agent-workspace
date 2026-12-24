@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { tab } from "./ui.mjs";
 
 // Opt-in AI suggestions in the real desktop app, with a fixture `claude` on
 // PATH. No real provider is called. Screenshots go to the fixture folder and,
@@ -131,7 +132,7 @@ try {
     prompt: "Fix the checkout redirect after sign-in",
     idempotencyKey: "assist-claude",
   });
-  await page.getByRole("button", { name: "Open Shell here" }).waitFor();
+  await page.getByRole("button", { name: "Open a shell" }).waitFor();
 
   // The general command channel cannot reach suggestions or their consent.
   const blocked = await page.evaluate(async () => {
@@ -205,7 +206,7 @@ try {
   );
   await writeFile(path.join(repo, "notes.txt"), "UNSTAGED-NOTES\n");
   await command("git.stage", { projectId: project.id, paths: ["cart.js"] });
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await tab(page, "Changes");
   await page.getByRole("button", { name: "Refresh files and git" }).click();
   await page.getByRole("button", { name: "Suggest message" }).click();
   const preview = page.getByRole("dialog", { name: "Suggest commit message" });
@@ -358,10 +359,7 @@ try {
     /not available remotely/,
   );
   await remote.getByText("checkout-app").first().click();
-  await remote
-    .getByRole("button", { name: /^Changes/ })
-    .first()
-    .click();
+  await tab(remote, "Changes");
   await remote.getByLabel("Commit message").waitFor();
   assert.equal(
     await remote.getByRole("button", { name: "Suggest message" }).count(),

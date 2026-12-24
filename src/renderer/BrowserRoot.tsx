@@ -97,7 +97,6 @@ function RemoteRoot() {
           <div className="pairing-logo">
             <BrandMark size={40} />
           </div>
-          <div className="eyebrow">Agent Workspace</div>
           <h1>Connect to your workspace.</h1>
           <p>
             Use the{" "}

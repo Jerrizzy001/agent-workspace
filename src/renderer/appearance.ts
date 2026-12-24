@@ -26,7 +26,7 @@ function apply() {
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute(
       "content",
-      state.resolved === "light" ? "#ffffff" : "#1e1e1e",
+      state.resolved === "light" ? "#e4eaea" : "#0c1516",
     );
 }
 function update(mode: AppearanceMode) {
@@ -61,11 +61,11 @@ apply();
 
 export const terminalThemes: Record<ResolvedAppearance, ITheme> = {
   dark: {
-    background: "#1e1e1e",
-    foreground: "#e6e6e6",
-    cursor: "#e6e6e6",
-    cursorAccent: "#1e1e1e",
-    selectionBackground: "#3f638b",
+    background: "#142021",
+    foreground: "#e6efee",
+    cursor: "#e6efee",
+    cursorAccent: "#142021",
+    selectionBackground: "#3b5f63",
     black: "#232832",
     red: "#f07f86",
     green: "#8fd19e",
@@ -85,10 +85,10 @@ export const terminalThemes: Record<ResolvedAppearance, ITheme> = {
   },
   light: {
     background: "#ffffff",
-    foreground: "#1d1d1f",
-    cursor: "#1d1d1f",
+    foreground: "#10201f",
+    cursor: "#10201f",
     cursorAccent: "#ffffff",
-    selectionBackground: "#b3d7ff",
+    selectionBackground: "#bfdcd8",
     black: "#242933",
     red: "#b42335",
     green: "#147344",

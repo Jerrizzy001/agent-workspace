@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { folderTab, openSession, tab } from "./ui.mjs";
 const fixture = await mkdtemp(path.join(tmpdir(), "agent-workflows-"));
 const checks = [];
 async function repository(name) {
@@ -49,8 +50,8 @@ try {
     .filter({ hasText: "alpha" })
     .click();
   // Tasks are optional planning on the board; the folder itself needs none.
-  await page.getByRole("button", { name: "Open Shell here" }).waitFor();
-  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await page.getByRole("button", { name: "Open a shell" }).waitFor();
+  await folderTab(page, "Tasks");
   // The board opens on live sessions; tasks are the second mode.
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await page.getByRole("button", { name: "New task", exact: true }).click();
@@ -128,34 +129,14 @@ try {
       ?.textContent?.includes("RESIZED_OK"),
   );
   checks.push("terminal resize and typing");
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
+  await tab(page, "Notes");
   await page.getByRole("button", { name: "Add note", exact: true }).click();
-  await page.getByLabel("Canvas note").fill("Persisted verification note");
-  await page.getByLabel("Canvas note").blur();
+  await page.getByLabel(/^Text of /).fill("Persisted verification note");
+  await page.getByLabel(/^Text of /).blur();
   await page.waitForTimeout(300);
-  const node = page
-    .locator(".react-flow__node")
-    .filter({ has: page.locator(".canvas-note") });
-  const before = await node.getAttribute("style");
-  const handle = node.locator("header");
-  const box = await handle.boundingBox();
-  await page.mouse.move(box.x + 50, box.y + 15);
-  await page.mouse.down();
-  await page.mouse.move(box.x + 180, box.y + 100, { steps: 12 });
-  await page.mouse.up();
-  await page.waitForTimeout(300);
-  const moved = await node.getAttribute("style");
-  assert.notEqual(moved, before);
-  await page.getByRole("button", { name: "Undo move", exact: true }).click();
-  await page.waitForTimeout(200);
-  assert.equal(await node.getAttribute("style"), before);
-  await page.getByRole("button", { name: "Redo move", exact: true }).click();
-  await page.waitForTimeout(200);
-  assert.equal(await node.getAttribute("style"), moved);
-  await page.screenshot({ path: path.join(fixture, "canvas.png") });
-  checks.push("canvas note persistence; drag; undo; redo");
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
-  await page.getByRole("button", { name: "Files", exact: true }).click();
+  checks.push("note is saved");
+  await openSession(page);
+  await tab(page, "Files");
   await page.getByRole("button", { name: "hello.txt", exact: true }).click();
   await page.locator(".monaco-editor textarea").first().waitFor();
   await page.locator(".monaco-editor .view-lines").click();
@@ -163,10 +144,10 @@ try {
   await page.keyboard.type("edited in offline Monaco\n", { delay: 8 });
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.locator(".folder-list button").filter({ hasText: "beta" }).click();
-  assert.equal(await page.locator(".editor-overlay").count(), 1);
+  assert.equal(await page.locator(".review-view > header").count(), 1);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.waitForFunction(
-    () => document.querySelector(".editor-overlay .secondary")?.disabled,
+    () => document.querySelector(".review-view > header .button.small")?.disabled,
   );
   assert.equal(
     await readFile(path.join(repo, "hello.txt"), "utf8"),
@@ -200,7 +181,7 @@ try {
   );
   await page.getByLabel("Close editor").click();
   await page.getByLabel("Dismiss error").click();
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await tab(page, "Changes");
   await page.getByLabel("Refresh files and git").click();
   await page
     .locator(".file-row")
@@ -208,10 +189,18 @@ try {
     .locator("button")
     .first()
     .click();
-  await page.locator(".editor-overlay").waitFor();
+  await page.locator(".review-view > header").waitFor();
   await page.getByLabel("Close editor").click();
-  await page.getByLabel("Stage hello.txt", { exact: true }).click();
-  await page.getByLabel("Unstage hello.txt", { exact: true }).waitFor();
+  const include = page.getByLabel("Include hello.txt", { exact: true });
+  const included = (on) =>
+    page.waitForFunction(
+      (value) =>
+        document.querySelector('[aria-label="Include hello.txt"]')?.checked ===
+        value,
+      on,
+    );
+  await include.click();
+  await included(true);
   await page
     .locator(".file-row")
     .filter({ hasText: "hello.txt" })
@@ -226,15 +215,15 @@ try {
       .includes("external conflict"),
   );
   await page.getByLabel("Close editor").click();
-  await page.getByLabel("Unstage hello.txt", { exact: true }).click();
-  await page.getByLabel("Stage hello.txt", { exact: true }).waitFor();
-  await page.getByLabel("Stage hello.txt", { exact: true }).click();
-  await page.getByLabel("Unstage hello.txt", { exact: true }).waitFor();
+  await include.click();
+  await included(false);
+  await include.click();
+  await included(true);
   await page.getByLabel("Commit message").fill("Verified UI commit");
   await page
-    .getByRole("button", { name: "Commit staged changes", exact: true })
+    .getByRole("button", { name: "Commit 1 file", exact: true })
     .click();
-  await page.getByText("Working tree is clean", { exact: true }).waitFor();
+  await page.getByText("Nothing has changed since the last commit.", { exact: true }).waitFor();
   assert.equal(
     execFileSync("git", ["log", "-1", "--format=%s"], {
       cwd: repo,
@@ -260,14 +249,14 @@ try {
   );
   await page.getByLabel("Close editor").click();
   checks.push("untracked content preview");
-  await page.getByRole("button", { name: "Worktrees", exact: true }).click();
+  await folderTab(page, "Worktrees");
   await page.getByPlaceholder("feature/my-change").fill("verify/isolated");
   await page
     .getByRole("button", { name: "Create worktree", exact: true })
     .click();
   await page.getByText("verify/isolated", { exact: true }).waitFor();
   checks.push("worktree creation and listing");
-  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await folderTab(page, "Tasks");
   await page
     .getByRole("button", { name: "Start an attempt", exact: true })
     .click();
@@ -306,7 +295,7 @@ try {
     state.attempts[1].worktreePath,
   );
   for (const attemptLabel of ["#1", "#2"]) {
-    await page.getByRole("button", { name: "Board", exact: true }).click();
+    await folderTab(page, "Tasks");
     await page
       .locator(".attempt-row")
       .filter({ hasText: attemptLabel })
@@ -324,16 +313,16 @@ try {
 
   await page.locator(".folder-list button").filter({ hasText: "beta" }).click();
   await page
-    .getByRole("button", { name: "Open Shell here", exact: true })
+    .getByRole("button", { name: "Open a shell", exact: true })
     .waitFor();
   await page
     .locator(".folder-list button")
     .filter({ hasText: "alpha" })
     .click();
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  await page.getByLabel("Canvas note").waitFor();
+  await tab(page, "Notes");
+  await page.getByLabel(/^Text of /).waitFor();
   assert.equal(
-    await page.getByLabel("Canvas note").inputValue(),
+    await page.getByLabel(/^Text of /).inputValue(),
     "Persisted verification note",
   );
   checks.push("multiple-project switching; persisted notes and layout");
@@ -352,16 +341,15 @@ try {
     .locator(".folder-list button")
     .filter({ hasText: "plain-folder" })
     .click();
-  await page.getByRole("button", { name: "Terminals", exact: true }).click();
-  await page.getByText("No Git", { exact: true }).waitFor();
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await page.getByText("Not a Git repository", { exact: true }).waitFor();
+  await tab(page, "Changes");
   await page
     .getByText(
       "This folder isn't a Git repository. Files and terminals work normally; run git init in a Shell here to review changes.",
       { exact: true },
     )
     .waitFor();
-  await page.getByRole("button", { name: "Files", exact: true }).click();
+  await tab(page, "Files");
   await page.getByRole("button", { name: "plain.txt", exact: true }).click();
   await page.locator(".monaco-editor textarea").first().waitFor();
   await page.waitForFunction(() =>

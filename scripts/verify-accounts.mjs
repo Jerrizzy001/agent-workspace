@@ -14,6 +14,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { moreAction, openFolder, openSession } from "./ui.mjs";
 
 // Claude profiles, conversation branches and transcript links (roadmap
 // section 3), end to end in the desktop app with a fixture `claude` that
@@ -144,12 +145,12 @@ async function quiet() {
   await page.mouse.move(0, 0);
 }
 async function launchClaude(profile) {
-  await page.getByRole("button", { name: "Launch options" }).click();
-  const options = page.getByRole("dialog", { name: "Launch options" });
+  await openFolder(page);
+  await page.getByRole("button", { name: /^Model and profile/ }).click();
+  const options = page.getByRole("group", { name: /^Model( and profile)?$/ });
   await options.getByLabel("Claude profile").selectOption(profile.id);
-  await page.keyboard.press("Escape");
   const before = (await snapshot()).sessions.length;
-  await page.locator(".launch-bar .launch-claude").click();
+  await page.getByRole("button", { name: "Start Claude" }).click();
   await poll(
     async () => (await snapshot()).sessions.length > before,
     "claude session for " + profile.label,
@@ -214,10 +215,10 @@ try {
   assert.equal(setupStart.env.CLAUDE_CONFIG_DIR, work.location);
   await page
     .locator(".session-view .profile-chip")
-    .filter({ hasText: "Sign-in · Work" })
+    .filter({ hasText: "Sign-in, Work" })
     .waitFor();
   checks.push(
-    "Set up opened Claude with no arguments and CLAUDE_CONFIG_DIR set to the Work folder; the session is labelled Sign-in · Work",
+    "Set up opened Claude with no arguments and CLAUDE_CONFIG_DIR set to the Work folder; the session is labelled Sign-in, Work",
   );
   await page.getByRole("button", { name: "Settings and connections" }).click();
   await page.getByRole("button", { name: "Claude profiles" }).click();
@@ -253,12 +254,12 @@ try {
     .filter({ hasText: /^Personal$/ })
     .waitFor();
   checks.push(
-    "Launch options' profile picker opened one Claude session per profile; each pane has only its own CLAUDE_CONFIG_DIR and the shared HOME; tmux's global environment has none",
+    "The profile picker opened one Claude session per profile; each pane has only its own CLAUDE_CONFIG_DIR and the shared HOME; tmux's global environment has none",
   );
 
   // A turn in the Work session, then Branch from the session bar.
   await page
-    .locator(".session-tab")
+    .locator(".session-row")
     .filter({ hasText: "Claude" })
     .nth(1)
     .click();
@@ -281,8 +282,7 @@ try {
   );
   const parentPid = panePid(a);
   const before = starts().length;
-  await page.getByText("More actions", { exact: true }).click();
-  await page.getByRole("button", { name: "Branch", exact: true }).click();
+  await moreAction(page, "Branch");
   await poll(
     async () =>
       (await snapshot()).sessions.some(
@@ -334,16 +334,13 @@ try {
 
   // A shell receives the context: grant it Read linked context.
   await page.getByRole("button", { name: "New session" }).click();
-  await page.getByRole("button", { name: "Open Shell here" }).click();
+  await page.getByRole("button", { name: "Open a shell" }).click();
   await poll(
     async () => (await snapshot()).sessions.some((s) => s.provider === "shell"),
     "shell",
   );
   const shell = (await snapshot()).sessions.find((s) => s.provider === "shell");
-  await page.getByText("More actions", { exact: true }).click();
-  await page
-    .getByRole("button", { name: "Agent control", exact: true })
-    .click();
+  await moreAction(page, "Agent control");
   const control = page.getByRole("dialog", { name: "Agent control" });
   await control.getByLabel(/Read linked context/).check();
   await control.getByRole("button", { name: "Grant control" }).click();
@@ -357,11 +354,8 @@ try {
   );
 
   // Link context from the Work session: preview, redact, cross-profile consent, link.
-  await page
-    .locator(".session-tab")
-    .filter({ hasText: "Work planning" })
-    .click();
-  await page.getByRole("button", { name: "Connect agents" }).click();
+  await openSession(page, "Work planning");
+  await moreAction(page, "Connect agents");
   const links = page.getByRole("dialog", { name: "Connect agents" });
   await links.getByRole("button", { name: "Preview transcript" }).click();
   await links.getByText("Raw transcript and precise redaction").click();
@@ -407,7 +401,7 @@ try {
   await links.getByRole("button", { name: "Close" }).click();
 
   // The shell's own process reads it through awctl.
-  await page.locator(".session-tab").filter({ hasText: "Shell" }).click();
+  await openSession(page, "Shell");
   r = await awctl("transcript read");
   assert.equal(r.out.links.length, 1);
   const linkId = r.out.links[0].link;
@@ -426,7 +420,7 @@ try {
   );
 
   // Revoke from the receiving session's panel; the next read is refused.
-  await page.getByRole("button", { name: "Connect agents" }).click();
+  await moreAction(page, "Connect agents");
   await links
     .locator(".link-row")
     .filter({ hasText: "From Work planning" })
