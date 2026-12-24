@@ -8,6 +8,29 @@ export interface RunOptions {
   timeout?: number;
   maxBuffer?: number;
 }
+/**
+ * Applied to every Git process the app starts.
+ * - No optional locks: a status read would otherwise take index.lock to save
+ *   refreshed timestamps, and an agent's own `git add` or `git commit` at that
+ *   moment would fail.
+ * - No fsmonitor: its value can name a program, set by the opened repository's
+ *   own configuration, that Git runs on every status read.
+ */
+const GIT_ARGUMENTS = ["--no-optional-locks", "-c", "core.fsmonitor=false"];
+const isGit = (bin: string) => path.basename(bin) === "git";
+const withGitArguments = (bin: string, args: string[]) =>
+  isGit(bin) ? [...GIT_ARGUMENTS, ...args] : args;
+/** Git's own words: what it (or a hook) printed, never the command line. */
+function gitFailure(error: any, stdout: string, stderr: string) {
+  const said = (stderr.trim() || stdout.trim())
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+    .replace(/^(fatal|error): /, "");
+  if (!said)
+    return error.code === "ENOENT"
+      ? error.message
+      : `Git stopped without an explanation (exit code ${error.code}).`;
+  return said.length > 4000 ? said.slice(0, 4000) + "\n…" : said;
+}
 async function queued<T>(name: string, operation: () => Promise<T>) {
   let lane = lanes.get(name);
   if (!lane) {
@@ -33,12 +56,12 @@ export async function run(
   options: RunOptions = {},
 ): Promise<string> {
   return queued(
-    options.lane ?? (path.basename(bin) === "git" ? "git" : "tools"),
+    options.lane ?? (isGit(bin) ? "git" : "tools"),
     () =>
       new Promise((resolve, reject) =>
         execFile(
           bin,
-          args,
+          withGitArguments(bin, args),
           {
             cwd,
             env,
@@ -52,6 +75,8 @@ export async function run(
                 error.message =
                   "Operation timed out; outcome unknown. Inspect the repository before retrying. " +
                   error.message;
+              else if (isGit(bin))
+                error.message = gitFailure(error, stdout, stderr);
               Object.assign(error, { stderr, stdout });
               reject(error);
             } else resolve(stdout);
@@ -71,7 +96,7 @@ export async function runStream(
     "git",
     () =>
       new Promise<void>((resolve, reject) => {
-        const child = spawn(bin, args, {
+        const child = spawn(bin, withGitArguments(bin, args), {
           cwd,
           stdio: ["ignore", "pipe", "pipe"],
         });

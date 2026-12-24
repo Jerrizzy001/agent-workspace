@@ -1003,7 +1003,12 @@ else {
         throw new Error("Unsupported dictation action");
       },
     );
-    power = createPowerController(powerStatus);
+    power = createPowerController(powerStatus, () => {
+      // SSH hosts that were waiting to reconnect try as soon as we wake.
+      void coreRequest({ type: "ssh", action: "wake", payload: {} }).catch(
+        () => {},
+      );
+    });
     ipcMain.handle(
       "workspace:power",
       async (ev, action: unknown, value: unknown) => {

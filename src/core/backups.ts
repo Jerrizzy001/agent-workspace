@@ -3,11 +3,32 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+/** What went wrong in words, without a stack of system-call names. */
+function reason(error: any) {
+  if (error?.code === "ENOSPC" || error?.errcode === 13)
+    return "the disk is full";
+  // SQLite reports an unwritable folder as "unable to open database file" (14).
+  if (
+    ["EACCES", "EPERM", "EROFS"].includes(error?.code) ||
+    error?.errcode === 14
+  )
+    return "the backups folder can't be written to";
+  if (["EEXIST", "ENOTDIR"].includes(error?.code))
+    return "a file is where the backups folder should be";
+  return String(error?.message || error).slice(0, 300);
+}
+
 /** Online SQLite backups include WAL data, but never private auth/grant files. */
-export function createBackups(db: DatabaseSync, dataDir: string) {
+export function createBackups(
+  db: DatabaseSync,
+  dataDir: string,
+  /** Called when a daily copy starts failing, fails differently or recovers. */
+  onProblemChange: () => void = () => {},
+) {
   const directory = path.join(dataDir, "backups");
   let pending: Promise<string> | undefined;
   let closed = false;
+  let problem = "";
   function save(kind: "daily" | "export") {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.chmodSync(directory, 0o700);
@@ -57,18 +78,26 @@ export function createBackups(db: DatabaseSync, dataDir: string) {
     });
     return pending;
   }
-  const timer = setInterval(
-    () =>
-      void daily().catch((error) =>
-        console.error("Workspace backup failed", error),
-      ),
-    60 * 60 * 1000,
-  );
+  /** The daily copy, with a failure remembered instead of thrown. */
+  async function attempt() {
+    let next = "";
+    try {
+      await daily();
+    } catch (error) {
+      console.error("Workspace backup failed", error);
+      next = `Today's safety copy of the workspace could not be saved: ${reason(error)}. Your work is still saved as usual, and the copy is tried again every hour. Folder: ${directory}`;
+    }
+    if (next === problem || closed) return;
+    problem = next;
+    onProblemChange();
+  }
+  const timer = setInterval(() => void attempt(), 60 * 60 * 1000);
   timer.unref();
   return {
-    daily,
+    attempt,
+    problem: () => problem,
     async export() {
-      await pending;
+      await pending?.catch(() => {});
       pending = save("export").finally(() => {
         pending = undefined;
       });
@@ -77,7 +106,7 @@ export function createBackups(db: DatabaseSync, dataDir: string) {
     async close() {
       closed = true;
       clearInterval(timer);
-      await pending;
+      await pending?.catch(() => {});
     },
   };
 }

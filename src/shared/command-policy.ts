@@ -26,6 +26,7 @@ export const COMMAND_POLICY: Record<Command, CommandAccess> = {
   "session.attach": "remote",
   "session.detach": "remote",
   "session.input": "remote",
+  "session.scroll": "remote",
   "session.resize": "remote",
   "session.terminate": "remote",
   "session.capture": "remote",

@@ -59,6 +59,7 @@ import {
   isDictationModelId,
 } from "../shared/dictation.js";
 import { MAX_LANES, laneNameText, laneOf, lanesFor } from "../shared/board.js";
+import { commandLane } from "../shared/command-lanes.js";
 import * as pty from "node-pty";
 import type {
   Activity,
@@ -70,6 +71,7 @@ import type {
   Snapshot,
   Session,
   SavedAttachment,
+  TaskStatus,
   TranscriptExportInfo,
   TranscriptLinkView,
   TranscriptPreview,
@@ -104,6 +106,15 @@ function str(v: unknown, name: string) {
   if (typeof v !== "string" || !v.trim() || v.includes("\0"))
     throw new Error(`Invalid ${name}`);
   return v;
+}
+function taskStatus(value: unknown) {
+  if (
+    !["backlog", "ready", "in_progress", "review", "done"].includes(
+      value as string,
+    )
+  )
+    throw new Error("Invalid task status");
+  return value as TaskStatus;
 }
 export async function createCore({
   dataDir,
@@ -175,7 +186,9 @@ export async function createCore({
     const tmuxConfig = path.join(dataDir, "tmux.conf");
     fs.writeFileSync(
       tmuxConfig,
-      "set -g status off\nset -g history-limit 5000\nset -g remain-on-exit on\n",
+      // Mouse off: tmux 3.8 turns it on by default, which takes text selection
+      // away from the terminal view. Scrolling goes through session.scroll.
+      "set -g status off\nset -g mouse off\nset -g history-limit 5000\nset -g remain-on-exit on\n",
       { mode: 0o600 },
     );
     const activeLaunches = new Set<string>();
@@ -260,6 +273,8 @@ export async function createCore({
       }
     >();
     const exitChecks = new Set<Promise<void>>();
+    /** Sessions whose pane may show tmux history, which would swallow input. */
+    const scrolledBack = new Set<string>();
     const sessionSocket = (s: Session | { backendSocket: string }) =>
       (s as Session & { backendSocket?: string }).backendSocket || socket;
     type PaneState = {
@@ -536,7 +551,19 @@ export async function createCore({
       if (s.status === "running")
         try {
           await tx(
-            ["set-option", "-t", s.backendName, "status", "off"],
+            [
+              "set-option",
+              "-t",
+              s.backendName,
+              "status",
+              "off",
+              ";",
+              // A server started by an older build has tmux's own default.
+              "set-option",
+              "-g",
+              "mouse",
+              "off",
+            ],
             sessionSocket(s),
           );
         } catch {}
@@ -582,6 +609,7 @@ export async function createCore({
       capabilityCache = { at: Date.now(), value };
       return value;
     };
+    const backups = createBackups(db, dataDir, () => changed());
     const projections = new WeakMap<object, any>();
     const projectedSets = new WeakMap<object, any[]>();
     const metadata = (kind: string) => {
@@ -621,6 +649,7 @@ export async function createCore({
         layouts: metadata("layouts"),
         boardLanes: metadata("boardLanes"),
         capabilities: capabilities(),
+        ...(backups.problem() ? { backupProblem: backups.problem() } : {}),
       };
     };
     // Optional Claude flags are used only when this installed version lists them.
@@ -776,6 +805,8 @@ export async function createCore({
           stream: new TerminalStream(s.id, emit),
         };
         attachments.set(s.id, a);
+        // It may have been left scrolled back by an earlier run.
+        scrolledBack.add(s.id);
         const stream = a.stream;
         terminal.onData((data) => {
           if (!closed) stream.write(data);
@@ -1152,6 +1183,7 @@ export async function createCore({
         throw e;
       }
       activeLaunches.add(sid);
+      let started = false;
       if (profileId)
         launchingProfiles.set(
           profileId,
@@ -1172,7 +1204,17 @@ export async function createCore({
       try {
         // A server started by an older build lacks remain-on-exit from the
         // config file; without it a fast-exiting CLI loses its error output.
-        await tx(["set-option", "-g", "remain-on-exit", "on"]).catch(() => {});
+        await tx([
+          "set-option",
+          "-g",
+          "remain-on-exit",
+          "on",
+          ";",
+          "set-option",
+          "-g",
+          "mouse",
+          "off",
+        ]).catch(() => {});
         await tx(
           [
             "new-session",
@@ -1192,6 +1234,7 @@ export async function createCore({
           socket,
           controlPath ? { ...process.env, PATH: controlPath } : undefined,
         );
+        started = true;
         await tx(["set-option", "-t", s.backendName, "history-limit", "5000"]);
         await tx(
           ["set-option", "-t", s.backendName, "status", "off"],
@@ -1215,25 +1258,34 @@ export async function createCore({
           ]).catch(() => {});
         // A CLI that fails at startup ends here with its output saved.
         const observed = await live(s);
-        db.exec("BEGIN IMMEDIATE");
         s.status = observed === "exited" ? "exited" : "running";
         if (s.status === "exited") {
           s.activity = undefined;
           delete s.activityAt;
         }
         if (a) a.status = s.status;
-        put("sessions", s);
-        if (a) put("attempts", a);
         const result = { ...(a ? { attempt: a } : {}), session: s };
-        db.prepare("UPDATE receipts SET result=? WHERE key=?").run(
-          JSON.stringify(result),
-          key,
-        );
-        db.exec("COMMIT");
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          put("sessions", s);
+          if (a) put("attempts", a);
+          db.prepare("UPDATE receipts SET result=? WHERE key=?").run(
+            JSON.stringify(result),
+            key,
+          );
+          db.exec("COMMIT");
+        } catch (e) {
+          // An open transaction would make every later save fail.
+          db.exec("ROLLBACK");
+          throw e;
+        }
         changed();
         return result;
       } catch (e) {
         changed();
+        // Callers retry an unclear launch with the same key, never a new one.
+        if (started && e instanceof Error)
+          e.message = "The launch outcome is unknown. " + e.message;
         throw e;
       } finally {
         activeLaunches.delete(sid);
@@ -1814,7 +1866,7 @@ export async function createCore({
             projectId: p.projectId,
             title: str(p.title, "title"),
             description: text(p.description, "description"),
-            status: "backlog",
+            status: p.status === undefined ? "backlog" : taskStatus(p.status),
             revision: 1,
             createdAt: now(),
             updatedAt: now(),
@@ -1826,13 +1878,7 @@ export async function createCore({
         case "task.update": {
           const t = get("tasks", p.taskId);
           if (p.revision !== t.revision) throw new Error("Stale task revision");
-          if (
-            p.status !== undefined &&
-            !["backlog", "ready", "in_progress", "review", "done"].includes(
-              p.status,
-            )
-          )
-            throw new Error("Invalid task status");
+          if (p.status !== undefined) taskStatus(p.status);
           for (const k of ["title", "description", "status"])
             if (p[k] !== undefined)
               t[k] =
@@ -1975,9 +2021,55 @@ export async function createCore({
           const s = ownedSession(p);
           if (typeof p.data !== "string" || p.data.length > 65536)
             throw new Error("Invalid terminal input");
+          if (!attachments.has(s.id))
+            throw new Error("Attach terminal before sending input");
+          // Typing returns to the live screen first, so no key is lost to
+          // tmux's history view.
+          if (scrolledBack.delete(s.id))
+            await tx(
+              [
+                "if-shell",
+                "-F",
+                "-t",
+                `=${s.backendName}:`,
+                "#{pane_in_mode}",
+                `send-keys -t =${s.backendName}: -X cancel`,
+              ],
+              sessionSocket(s),
+            ).catch(() => {});
           const a = attachments.get(s.id);
           if (!a) throw new Error("Attach terminal before sending input");
           a.terminal.write(p.data);
+          return { ok: true };
+        }
+        case "session.scroll": {
+          // The wheel, for programs that do not handle the mouse themselves:
+          // history for a normal screen, arrow keys for a full-screen program.
+          const s = ownedSession(p);
+          if (
+            !Number.isSafeInteger(p.lines) ||
+            !p.lines ||
+            Math.abs(p.lines) > 500
+          )
+            throw new Error("Invalid scroll distance");
+          const pane = `=${s.backendName}:`;
+          const count = Math.abs(p.lines);
+          const back = p.lines > 0;
+          if (back) scrolledBack.add(s.id);
+          await tx(
+            [
+              "if-shell",
+              "-F",
+              "-t",
+              pane,
+              "#{&&:#{alternate_on},#{!=:#{pane_in_mode},1}}",
+              `send-keys -t ${pane} -N ${count} ${back ? "Up" : "Down"}`,
+              back
+                ? `copy-mode -e -t ${pane} ; send-keys -t ${pane} -X -N ${count} scroll-up`
+                : `if-shell -F -t ${pane} '#{pane_in_mode}' 'send-keys -t ${pane} -X -N ${count} scroll-down'`,
+            ],
+            sessionSocket(s),
+          );
           return { ok: true };
         }
         case "session.terminate": {
@@ -2035,10 +2127,10 @@ export async function createCore({
             );
           const temp = f + ".aw-" + id();
           try {
-            fs.writeFileSync(temp, p.content, {
-              flag: "wx",
-              mode: exists ? fs.statSync(f).mode : 0o666,
-            });
+            fs.writeFileSync(temp, p.content, { flag: "wx", mode: 0o666 });
+            // Creating a file applies the umask; saving must not change who
+            // can read, write or run an existing one.
+            if (exists) fs.chmodSync(temp, fs.statSync(f).mode & 0o7777);
             fs.renameSync(temp, f);
           } finally {
             if (fs.existsSync(temp)) fs.unlinkSync(temp);
@@ -2060,7 +2152,9 @@ export async function createCore({
               ["commit", "-m", str(p.message, "message")],
               await repository(p),
               undefined,
-              { timeout: 120_000 },
+              // Hooks can be slow: commits have their own process slots, so
+              // status and diffs in other folders never wait for them.
+              { timeout: 120_000, lane: "git-commit" },
             ),
             hash: (
               await run("git", ["rev-parse", "HEAD"], await repository(p))
@@ -2913,8 +3007,9 @@ export async function createCore({
       }
       throw new Error("Unsupported host record action");
     }
-    const backups = createBackups(db, dataDir);
-    await backups.daily();
+    // A failed safety copy (full disk, unwritable folder) is reported in the
+    // snapshot and retried hourly; it never keeps the workspace from opening.
+    await backups.attempt();
     const reconciliationTimer = setInterval(() => {
       if (!reconciling)
         reconciling = reconcile()
@@ -2945,17 +3040,9 @@ export async function createCore({
       // Suggestions only read Git and settings; a slow provider must not
       // hold up mutations, and cancel must not wait behind the run.
       if (command.startsWith("assist.")) return execute(command, payload);
-      const key =
-        command === "attempt.start" ||
-        command === "terminal.open" ||
-        command === "conversation.fork" ||
-        command === "worktree.remove" ||
-        command === "task.delete"
-          ? "launch"
-          : command.startsWith("session.")
-            ? "session:" + payload.sessionId
-            : "mutations";
-      return enqueue(key, () => execute(command, payload));
+      return enqueue(commandLane(command, payload), () =>
+        execute(command, payload),
+      );
     }
     controller = createAgentControl({
       dataDir,

@@ -143,6 +143,8 @@ export interface Snapshot {
   layouts: Layout[];
   boardLanes: BoardLanes[];
   capabilities: Capability[];
+  /** Why the last daily safety copy failed; absent once one succeeds. */
+  backupProblem?: string;
   /** SSH execution hosts known to this desktop (desktop owner only). */
   hosts?: ExecutionHostView[];
 }
@@ -282,6 +284,7 @@ export const COMMANDS = [
   "session.attach",
   "session.detach",
   "session.input",
+  "session.scroll",
   "session.resize",
   "session.terminate",
   "session.capture",

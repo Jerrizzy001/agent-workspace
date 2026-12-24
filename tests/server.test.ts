@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import http from "node:http";
+import net from "node:net";
 import https from "node:https";
 import { execFileSync } from "node:child_process";
 import { WebSocket } from "ws";
@@ -591,7 +592,7 @@ test("viewer mutations serialize and revocation discards queued commands before 
       started = resolve;
     });
   const invoke = async (command: any, payload: any = {}) => {
-    if (command === "files.read") {
+    if (command === "task.create") {
       started();
       await blocked;
     }
@@ -616,8 +617,8 @@ test("viewer mutations serialize and revocation discards queued commands before 
         type: "rpc",
         version: 1,
         id: "blocked",
-        command: "files.read",
-        payload: { projectId: "p", path: "file" },
+        command: "task.create",
+        payload: { projectId: "p", title: "blocker" },
       }),
     );
     await entered;
@@ -719,7 +720,7 @@ test("RPC flood closes the socket and cancels bounded queued mutations", async (
     ...f,
     port: 0,
     invoke: async (command, payload) => {
-      if (command === "files.read") await blocked;
+      if (command === "task.create") await blocked;
       return f.invoke(command, payload);
     },
   });
@@ -733,8 +734,8 @@ test("RPC flood closes the socket and cancels bounded queued mutations", async (
         type: "rpc",
         version: 1,
         id: "block",
-        command: "files.read",
-        payload: { projectId: "p", path: "fixture" },
+        command: "task.create",
+        payload: { projectId: "p", title: "blocker" },
       }),
     );
     for (let n = 0; n < 20; n++)
@@ -776,7 +777,7 @@ test("expiry while an RPC is queued prevents the pending mutation", async () => 
     ...f,
     port: 0,
     invoke: async (command, payload) => {
-      if (command === "git.status" && block) {
+      if (command === "task.create" && block) {
         started();
         await blocked;
       }
@@ -794,8 +795,8 @@ test("expiry while an RPC is queued prevents the pending mutation", async () => 
         type: "rpc",
         version: 1,
         id: "blocker",
-        command: "git.status",
-        payload: { projectId: "p" },
+        command: "task.create",
+        payload: { projectId: "p", title: "blocker" },
       }),
     );
     await entered;
@@ -1078,5 +1079,70 @@ test("one-time pairing links sign in once, ride only in the fragment, and die on
     assert.equal(await attempt(await gateway.pairingSecret()), 200);
   } finally {
     await gateway.stop();
+  }
+});
+
+test("a slow commit in one lane does not hold up typing from the same browser", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "aw-gateway-lanes-"));
+  const f = fixture();
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const gateway = await startGateway({
+    dataDir,
+    ...f,
+    port: 0,
+    invoke: async (command, payload) => {
+      if (command === "git.commit") await blocked;
+      return f.invoke(command, payload);
+    },
+  });
+  let c: Awaited<ReturnType<typeof client>> | undefined;
+  try {
+    const url = gateway.status().url;
+    c = await client(url, await login(url, await gateway.pairingSecret()));
+    const v = { sessionId: "s", generation: 1, viewerId: "one" };
+    await c.rpc("session.attach", v);
+    const commit = c.rpc("git.commit", { projectId: "p", message: "slow" });
+    await wait();
+    assert.ok((await c.rpc("session.input", { ...v, data: "x" })).result.ok);
+    assert.ok((await c.rpc("files.list", { projectId: "p" })).result.ok);
+    assert.equal(f.calls.filter((x) => x.command === "git.commit").length, 0);
+    release();
+    assert.ok((await commit).result.ok);
+    assert.match(
+      (await c.rpc("session.scroll", { ...v, lines: 0 })).error,
+      /scroll distance/,
+    );
+  } finally {
+    release();
+    c?.ws.terminate();
+    await gateway.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("a reset during a refused upgrade does not end the process", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "aw-gateway-reset-"));
+  const gateway = await startGateway({ dataDir, ...fixture(), port: 0 });
+  try {
+    const { port, url } = gateway.status();
+    for (let i = 0; i < 40; i++)
+      await new Promise<void>((resolve) => {
+        const socket = net.connect(port, "127.0.0.1", () => {
+          socket.write(
+            `GET /api/ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+          );
+          socket.resetAndDestroy();
+          resolve();
+        });
+        socket.on("error", () => resolve());
+      });
+    await wait(100);
+    assert.equal((await fetch(url + "/api/status")).status, 200);
+  } finally {
+    await gateway.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

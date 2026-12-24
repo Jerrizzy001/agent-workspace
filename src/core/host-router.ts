@@ -465,7 +465,7 @@ function toRemote(hostId: string, payload: Record<string, unknown>) {
 export interface HostRouterOptions {
   local: Core;
   emit: (event: CoreEvent) => void;
-  /** Delays between automatic reconnection attempts after an unexpected loss. */
+  /** Delays between automatic reconnection attempts; the last one repeats. */
   reconnectDelays?: number[];
   /** Connect hosts the owner left connected (default true). */
   autoConnect?: boolean;
@@ -492,7 +492,9 @@ export async function createHostRouter(
   options: HostRouterOptions,
 ): Promise<HostRouter> {
   const { local, emit } = options;
-  const delays = options.reconnectDelays ?? [1000, 2000, 4000, 8000, 15000];
+  const delays = options.reconnectDelays ?? [
+    1000, 2000, 4000, 8000, 15000, 30_000, 60_000,
+  ];
   const stored = (await local.hostRecords("list")) as {
     hosts: HostRecord[];
     projectRefs: ProjectRef[];
@@ -728,13 +730,8 @@ export async function createHostRouter(
   function schedule(h: HostState) {
     clearTimeout(h.timer);
     if (closed || !h.wantConnected) return;
-    if (h.attempt >= delays.length) {
-      h.state = "disconnected";
-      h.wantConnected = false;
-      publish();
-      return;
-    }
-    const delay = delays[h.attempt++]!;
+    // Keep trying until the owner disconnects: a laptop can be away for hours.
+    const delay = delays[Math.min(h.attempt++, delays.length - 1)]!;
     h.state = "reconnecting";
     h.timer = setTimeout(() => void connect(h).catch(() => {}), delay);
     h.timer.unref?.();
@@ -1055,6 +1052,20 @@ export async function createHostRouter(
           await connect(h, v.approveUpgrade ? { approveUpgrade: true } : {});
           return view(h);
         }
+        // The computer woke up: waiting hosts try now, not at the next delay.
+        case "wake": {
+          fields(payload, []);
+          for (const h of hosts.values())
+            if (
+              h.wantConnected &&
+              h.state === "reconnecting" &&
+              !h.connecting
+            ) {
+              h.attempt = 1;
+              void connect(h).catch(() => {});
+            }
+          return { ok: true };
+        }
         case "disconnect": {
           const h = host(fields(payload, ["hostId"]).hostId);
           h.record.autoConnect = false;
@@ -1160,6 +1171,8 @@ export async function createHostRouter(
     for (const h of hosts.values())
       if (h.record.autoConnect) {
         h.wantConnected = true;
+        // Counts as a reconnection, so starting offline keeps trying too.
+        h.attempt = 1;
         void connect(h).catch(() => {});
       }
   return router;

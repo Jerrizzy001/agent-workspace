@@ -3,7 +3,7 @@ import { remoteAllowed } from "../shared/command-policy.js";
 const fields: Record<string, string[]> = {
   snapshot: [],
   "note.read": ["noteId", "projectId"],
-  "task.create": ["projectId", "title", "description"],
+  "task.create": ["projectId", "title", "description", "status"],
   "task.update": ["taskId", "revision", "title", "description", "status"],
   "attempt.start": [
     "taskId",
@@ -61,6 +61,7 @@ for (const name of [
   "attach",
   "detach",
   "input",
+  "scroll",
   "resize",
   "terminate",
   "capture",
@@ -69,18 +70,26 @@ for (const name of [
   fields["session." + name] = [
     "sessionId",
     "generation",
-    ...(["attach", "detach", "input", "resize", "terminate", "ack"].includes(
-      name,
-    )
+    ...([
+      "attach",
+      "detach",
+      "input",
+      "scroll",
+      "resize",
+      "terminate",
+      "ack",
+    ].includes(name)
       ? ["viewerId"]
       : []),
     ...(name === "input"
       ? ["data"]
-      : name === "ack"
-        ? ["sequence"]
-        : ["attach", "resize"].includes(name)
-          ? ["cols", "rows"]
-          : []),
+      : name === "scroll"
+        ? ["lines"]
+        : name === "ack"
+          ? ["sequence"]
+          : ["attach", "resize"].includes(name)
+            ? ["cols", "rows"]
+            : []),
   ];
 const required: Record<string, string[]> = {
   "task.create": ["projectId", "title"],
@@ -94,6 +103,7 @@ const required: Record<string, string[]> = {
   "layout.save": ["projectId", "positions"],
   "git.commit": ["projectId", "message"],
   "worktree.create": ["projectId", "branch"],
+  "session.scroll": ["lines"],
   "session.canvas": ["hidden"],
   "session.task": ["taskId"],
   "note.archive": ["noteId", "revision", "archived"],
@@ -158,6 +168,9 @@ export function validateCommand(
         (["cols", "rows"].includes(k) && (Number(v) < 2 || Number(v) > 500))
       )
         throw new Error("Invalid " + k);
+    } else if (k === "lines") {
+      if (!Number.isSafeInteger(v) || !v || Math.abs(Number(v)) > 500)
+        throw new Error("Invalid scroll distance");
     } else if (k === "order") {
       if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > 1e12)
         throw new Error("Invalid order");

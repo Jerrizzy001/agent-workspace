@@ -143,10 +143,7 @@ export function claudeActivitySettings(tmux: string): string {
       PostToolUse: hook("running", "*"),
       Stop: hook("done"),
       StopFailure: hook("error"),
-      Notification: hook(
-        "needs",
-        "permission_prompt|elicitation_dialog|idle_prompt",
-      ),
+      Notification: hook("needs", "permission_prompt|elicitation_dialog"),
     },
   });
 }

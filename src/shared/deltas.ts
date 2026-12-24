@@ -17,6 +17,8 @@ export interface WorkspaceDelta {
   sequence: number;
   changes: Partial<Record<RecordSet, { upsert: any[]; remove: string[] }>>;
   capabilities?: Snapshot["capabilities"];
+  /** Null once the problem is over. */
+  backupProblem?: string | null;
 }
 const key = (record: any) => record.id ?? record.projectId;
 
@@ -47,6 +49,7 @@ export function deltaPublisher(epoch: string) {
       JSON.stringify(snapshot.capabilities)
         ? snapshot.capabilities
         : undefined;
+    const backupChanged = previous.backupProblem !== snapshot.backupProblem;
     previous = snapshot;
     return {
       type: "workspace.delta",
@@ -54,6 +57,9 @@ export function deltaPublisher(epoch: string) {
       sequence: nextSequence,
       changes,
       ...(capabilities ? { capabilities } : {}),
+      ...(backupChanged
+        ? { backupProblem: snapshot.backupProblem ?? null }
+        : {}),
     };
   };
 }
@@ -72,6 +78,8 @@ export function applyDelta(
     (next as any)[kind] = [...rows.values()];
   }
   if (delta.capabilities) next.capabilities = delta.capabilities;
+  if (delta.backupProblem) next.backupProblem = delta.backupProblem;
+  else if (delta.backupProblem === null) delete next.backupProblem;
   return next;
 }
 

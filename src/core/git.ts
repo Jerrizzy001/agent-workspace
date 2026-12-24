@@ -19,7 +19,61 @@ export function gitPath(value: unknown): string {
     throw new Error("Invalid Git path");
   return value;
 }
+/** Filter commands that Git LFS and git-crypt write into a repository's config. */
+const KNOWN_FILTERS = [
+  /^git-lfs (clean -- %f|smudge( --skip)? -- %f|filter-process( --skip)?)$/,
+  /^"?git-crypt"? (clean|smudge)( --key-name=[\w-]+)?$/,
+];
+/**
+ * Reading a folder can run programs: a repository's own configuration may give
+ * a `filter` a command that Git starts while it compares files. The app reads
+ * status by itself when a folder opens, so filters defined by the repository
+ * (not by the user's own Git configuration) are switched off for reads, except
+ * the well-known ones. Staging and committing, which the user asks for, keep
+ * the repository's configuration.
+ */
+async function readOnlyFilters(root: string): Promise<string[]> {
+  let output: string;
+  try {
+    output = await run(
+      "git",
+      [
+        "config",
+        "--show-scope",
+        "--null",
+        "--get-regexp",
+        "^filter\\..*\\.(clean|smudge|process)$",
+      ],
+      root,
+    );
+  } catch (error: any) {
+    // Exit code 1: no filter is configured anywhere.
+    if (error.code === 1) return [];
+    throw error;
+  }
+  const off = new Set<string>();
+  const fields = output.split("\0");
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [name = "", ...value] = fields[i + 1]!.split("\n");
+    if (!["local", "worktree"].includes(fields[i]!)) continue;
+    if (KNOWN_FILTERS.some((known) => known.test(value.join("\n")))) continue;
+    const filter = name.replace(/\.[^.]*$/, "");
+    // `-c` splits at the first "=", so such a name could not be switched off.
+    if (/[=\n]/.test(filter))
+      throw new Error(
+        "This repository's Git settings define a filter the app will not run. Review its changes in a terminal instead.",
+      );
+    off.add(filter);
+  }
+  return [...off].flatMap((filter) =>
+    ["clean=", "smudge=", "process=", "required=false"].flatMap((setting) => [
+      "-c",
+      `${filter}.${setting}`,
+    ]),
+  );
+}
 export async function gitStatus(root: string, includeIgnored = false) {
+  const filters = await readOnlyFilters(root);
   const files: StatusFile[] = [];
   const decoder = new StringDecoder("utf8");
   let pending = "";
@@ -27,6 +81,7 @@ export async function gitStatus(root: string, includeIgnored = false) {
   await runStream(
     "git",
     [
+      ...filters,
       "status",
       "--porcelain=v1",
       "-z",
@@ -88,6 +143,7 @@ export async function gitDiff(
   if (staged !== undefined && typeof staged !== "boolean")
     throw new Error("Invalid staged flag");
   const selected = requested === undefined ? undefined : gitPath(requested);
+  const filters = await readOnlyFilters(root);
   if (selected && !staged) {
     const info = (await gitStatus(root)).files.find((f) => f.path === selected);
     if (info?.index === "?") {
@@ -106,6 +162,7 @@ export async function gitDiff(
           diff: await run(
             "git",
             [
+              ...filters,
               "diff",
               "--no-index",
               "--no-ext-diff",
@@ -129,6 +186,7 @@ export async function gitDiff(
     diff: await run(
       "git",
       [
+        ...filters,
         "--literal-pathspecs",
         "diff",
         "--no-ext-diff",

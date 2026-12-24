@@ -6,6 +6,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { validateCommand } from "./validation.js";
+import { commandLane } from "../shared/command-lanes.js";
 import type { Command, CoreEvent, Snapshot } from "../shared/contracts.js";
 export interface GatewayOptions {
   dataDir: string;
@@ -141,7 +142,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   function filtered(full: Snapshot): Snapshot {
     // SSH host management (aliases, helper folders, host keys) is desktop
     // owner only and never reaches a browser; SSH folders are not shared.
-    const { hosts: _hosts, ...s } = full;
+    // The backup folder is a path on this computer.
+    const { hosts: _hosts, backupProblem: _backup, ...s } = full;
     return {
       ...s,
       projects: s.projects.filter((p) => allowed.has(p.id) && !p.hostId),
@@ -191,7 +193,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     closed: boolean;
     alive: boolean;
     ids: Set<string>;
-    queue: Promise<void>;
+    /** Commands of one lane follow each other; a lane never waits for another. */
+    lanes: Map<string, Promise<void>>;
     cleanup?: Promise<void>;
   };
   const clients = new Set<Client>();
@@ -489,6 +492,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     perMessageDeflate: false,
   });
   server.on("upgrade", (req, socket, head) => {
+    // Node stops handling this socket's errors here. Without a listener, a
+    // peer that resets the connection would end the whole process.
+    socket.on("error", () => {});
     const key = authorized(req);
     if (
       !running ||
@@ -498,7 +504,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       !key ||
       clients.size >= 32
     ) {
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      // Close our side fully: a peer that never hangs up must not keep it.
+      socket.once("finish", () => socket.destroy());
+      socket.end(
+        "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+      );
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
@@ -511,7 +521,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         closed: false,
         alive: true,
         ids: new Set(),
-        queue: Promise.resolve(),
+        lanes: new Map(),
       };
       clients.add(c);
       ws.on("error", () => {});
@@ -553,7 +563,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         c.pending++;
         pendingTotal++;
         c.ids.add(m.id);
-        const operation = c.queue.then(async () => {
+        const lane = commandLane(m.command, m.payload);
+        const previous = c.lanes.get(lane) ?? Promise.resolve();
+        const operation = previous.then(async () => {
           let attaching: Viewer | undefined;
           try {
             if (c.closed || !liveSession(c.sessionKey))
@@ -665,7 +677,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
             c.ids.delete(m.id);
           }
         });
-        c.queue = operation.catch(() => {});
+        const settled = operation
+          .catch(() => {})
+          .then(() => {
+            if (c.lanes.get(lane) === settled) c.lanes.delete(lane);
+          });
+        c.lanes.set(lane, settled);
         inFlight.add(operation);
         void operation.finally(() => inFlight.delete(operation));
       });
