@@ -154,7 +154,9 @@ export function LaunchBar({
       if (!panel.current?.contains(event.target as Node)) setOptionsOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOptionsOpen(false);
+      if (event.key !== "Escape") return;
+      setOptionsOpen(false);
+      panel.current?.querySelector<HTMLElement>(".options-button")?.focus();
     };
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", escape);
@@ -437,7 +439,7 @@ export function LaunchBar({
                 />
               </label>
               <datalist id="claude-models">
-                <option value="claude-opus-4-6" />
+                <option value="claude-opus-5-6" />
               </datalist>
               <datalist id="codex-models">
                 <option value="gpt-6.1-sol" />

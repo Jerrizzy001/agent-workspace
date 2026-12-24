@@ -92,12 +92,17 @@ class BrowserWorkspace implements WorkspaceAPI {
     }
   }
   async login(secret: string) {
+    // The browser's own text for this is only "Failed to fetch".
     const response = await fetch("/api/login", {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ secret }),
+    }).catch(() => {
+      throw new Error(
+        "The computer running Agent Workspace could not be reached. Check that it is on, that remote access is enabled and that this device is on the same network.",
+      );
     });
     if (!response.ok)
       throw new Error(

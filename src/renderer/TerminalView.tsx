@@ -23,6 +23,34 @@ import {
 } from "./dictation";
 import "@xterm/xterm/css/xterm.css";
 
+/**
+ * xterm.js divides on-screen pixels by its unscaled cell size, so on a zoomed
+ * canvas clicks and selections land on the wrong cells. Undo the zoom first.
+ */
+function correctPointerScale(terminal: Terminal) {
+  const mouse = (terminal as any)._core?._mouseService;
+  for (const name of ["getCoords", "getMouseReportCoords"]) {
+    const original = mouse?.[name];
+    if (typeof original !== "function") continue;
+    mouse[name] = function (
+      event: { clientX: number; clientY: number },
+      element: HTMLElement,
+      ...rest: unknown[]
+    ) {
+      const box = element.getBoundingClientRect();
+      const scale = element.offsetWidth ? box.width / element.offsetWidth : 1;
+      const point =
+        !scale || Math.abs(scale - 1) < 0.001
+          ? event
+          : {
+              clientX: box.left + (event.clientX - box.left) / scale,
+              clientY: box.top + (event.clientY - box.top) / scale,
+            };
+      return original.call(this, point, element, ...rest);
+    };
+  }
+}
+
 export function TerminalView({
   session,
   onViewer,
@@ -31,6 +59,7 @@ export function TerminalView({
   dictationToggle = 0,
   handoffPaste,
   onHandoffInserted,
+  focusRequest = 0,
   label,
 }: {
   session: Session;
@@ -45,6 +74,8 @@ export function TerminalView({
   dictationToggle?: number;
   handoffPaste?: { request: number; text: string };
   onHandoffInserted?: () => void;
+  /** Raised when the owner explicitly opens this session: typing goes here. */
+  focusRequest?: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const hintId = useId();
@@ -221,6 +252,7 @@ export function TerminalView({
     if (imagePasteRequest) void startImagePaste.current();
   }, [imagePasteRequest]);
   const terminalRef = useRef<Terminal | null>(null);
+  const hadFocus = useRef(false);
   const sendRef = useRef<(data: string) => void>(() => {});
   const [pasteOpen, setPasteOpen] = useState(false);
   const [paste, setPaste] = useState("");
@@ -281,6 +313,8 @@ export function TerminalView({
       scrollback: 5000,
       theme: terminalThemes[getAppearance().resolved],
       minimumContrastRatio: getAppearance().resolved === "light" ? 4.5 : 1,
+      // Option-drag selects text even while a program uses the mouse.
+      macOptionClickForcesSelection: true,
       // Mirrors output into a live region so VoiceOver can read agent output.
       screenReaderMode: true,
     });
@@ -291,6 +325,68 @@ export function TerminalView({
     terminal.open(element);
     terminal.textarea?.setAttribute("aria-describedby", hintId);
     terminal.textarea?.setAttribute("aria-label", accessibleNameRef.current);
+    correctPointerScale(terminal);
+    if (hadFocus.current) terminal.focus();
+    hadFocus.current = false;
+    // The wheel moves through the session's history, which tmux keeps. A
+    // program that asked for the mouse gets the wheel itself.
+    let scrollBy = 0;
+    let scrolling = false;
+    const flushScroll = () => {
+      const lines = Math.max(-500, Math.min(500, Math.trunc(scrollBy)));
+      if (disposed || !attached || scrolling || !lines) return;
+      scrollBy -= lines;
+      scrolling = true;
+      void window.workspace
+        .invoke("session.scroll", { ...identity, lines })
+        // An SSH host with an older helper cannot scroll; nothing is lost.
+        .catch(() => {})
+        .finally(() => {
+          scrolling = false;
+          flushScroll();
+        });
+    };
+    terminal.attachCustomWheelEventHandler((event) => {
+      if (!attached || terminal.modes.mouseTrackingMode !== "none") return true;
+      event.preventDefault();
+      if (event.ctrlKey || !event.deltaY) return false;
+      const row = (element.clientHeight || 1) / terminal.rows;
+      const lines =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? event.deltaY
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? event.deltaY * terminal.rows
+            : event.deltaY / row;
+      // A change of direction starts over instead of unwinding the rest.
+      if (Math.sign(lines) === Math.sign(scrollBy)) scrollBy = 0;
+      scrollBy -= lines;
+      flushScroll();
+      return false;
+    });
+    // A finger drag is the same gesture on a phone.
+    let touchY: number | undefined;
+    const onTouchStart = (event: TouchEvent) => {
+      touchY =
+        event.touches.length === 1 ? event.touches[0]!.clientY : undefined;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      if (touchY === undefined || !touch || !attached) return;
+      const deltaY = touchY - touch.clientY;
+      touchY = touch.clientY;
+      event.preventDefault();
+      element.querySelector(".xterm-screen")?.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY,
+          clientX: touch.clientX,
+          clientY: touch.clientY,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    };
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: false });
     // In screen-reader mode xterm ignores text that arrives without key events
     // (macOS dictation, the emoji picker, text replacement). Forward it here;
     // keyed text is still handled by xterm itself, so nothing is sent twice.
@@ -565,9 +661,13 @@ export function TerminalView({
       if (status.current === "exited") finish();
     }
     return () => {
+      // A reconnect replaces the terminal; the keyboard stays with it.
+      hadFocus.current = element.contains(document.activeElement);
       disposed = true;
       attached = false;
       clearInput();
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
       viewerCallback.current?.(null);
       observer.disconnect();
       element.removeEventListener("paste", onPaste, true);
@@ -584,6 +684,20 @@ export function TerminalView({
       void window.workspace.invoke("session.detach", identity).catch(() => {});
     };
   }, [session.id, session.generation, epoch, manualRetry]);
+  // After the terminal exists: an explicit open puts the keyboard in it. On a
+  // touch screen that would raise the on-screen keyboard over the output.
+  useEffect(() => {
+    if (!focusRequest || window.matchMedia("(pointer: coarse)").matches) return;
+    const focus = () => {
+      // A dialog that is still open keeps the keyboard.
+      if (!document.querySelector('[role="dialog"][aria-modal="true"]'))
+        terminalRef.current?.focus();
+    };
+    focus();
+    // A palette or form that just closed returns focus to its opener first.
+    const frame = requestAnimationFrame(focus);
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest, session.id]);
   return (
     <div className="terminal-wrap">
       {session.status === "exited" && endedNotice ? (

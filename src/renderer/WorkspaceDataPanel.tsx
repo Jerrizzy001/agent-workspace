@@ -71,6 +71,11 @@ export function WorkspaceDataPanel({
           A private database backup is saved daily. The newest seven daily
           copies are kept.
         </p>
+        {snapshot.backupProblem ? (
+          <p className="form-error" role="status">
+            {snapshot.backupProblem}
+          </p>
+        ) : null}
         <button
           className="button"
           disabled={busy}

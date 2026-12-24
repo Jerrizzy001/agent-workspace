@@ -17,7 +17,7 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
-  const immutableAsset = /^\/assets\/[a-zA-Z0-9_-]+\.(js|css|woff2?)$/.test(
+  const immutableAsset = /^\/assets\/[a-zA-Z0-9_.-]+\.(js|css|woff2?|ttf)$/.test(
     url.pathname,
   );
   const icon = /^\/icons\/workspace-(192|512)\.png$/.test(url.pathname);

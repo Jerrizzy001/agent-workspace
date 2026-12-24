@@ -26,6 +26,7 @@ import type {
   Project,
   Worktree,
 } from "../shared/contracts";
+import { isRemoteBrowser } from "./remote";
 const Editor = lazy(() => import("./editor"));
 
 export interface ReviewSummary {
@@ -42,15 +43,23 @@ type Props = {
   report: (e: unknown) => void;
   onDirtyChange?: (dirty: boolean) => void;
   refreshRevision?: number;
-  /** When provided, the Files location is owned by the caller (it sets where sessions open). */
+  /** When provided, the caller remembers the Files location. */
   directory?: string;
   onDirectoryChange?: (directory: string) => void;
+  /** Where new sessions open; browsing here never changes it by itself. */
+  launchDirectory?: string;
+  onLaunchDirectory?: (directory: string) => void;
+  /** Changes when a session in this folder finishes a turn or ends. */
+  activity?: string;
   onSummary?: (summary: ReviewSummary) => void;
   onOpenWorktree?: (
     tree: Worktree,
     provider?: "claude" | "codex" | "shell",
   ) => void;
 };
+/** Keeps the old object when nothing changed, so a quiet read redraws nothing. */
+const unchanged = <T,>(current: T, next: T) =>
+  JSON.stringify(current) === JSON.stringify(next) ? current : next;
 /** Explains why Git review is unavailable for a folder, and what would enable it. */
 function gitProblem(reason: unknown) {
   const text = String(reason instanceof Error ? reason.message : reason);
@@ -72,6 +81,9 @@ export function ReviewPanel({
   refreshRevision = 0,
   directory: controlledDirectory,
   onDirectoryChange,
+  launchDirectory = "",
+  onLaunchDirectory,
+  activity = "",
   onSummary,
   onOpenWorktree,
 }: Props) {
@@ -93,6 +105,12 @@ export function ReviewPanel({
   const [content, setContent] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [diff, setDiff] = useState("");
+  /** What the open diff shows, to read it again when files change. */
+  const [diffOf, setDiffOf] = useState({ path: "", staged: false });
+  const diffRef = useRef({ path: "", staged: false, text: "" });
+  diffRef.current = { ...diffOf, text: diff };
+  /** A new editor per opened or reloaded file, never per save. */
+  const [opened, setOpened] = useState(0);
   const [message, setMessage] = useState("");
   const [worktrees, setWorktrees] = useState<Worktree[]>([]);
   const [branch, setBranch] = useState("");
@@ -136,10 +154,26 @@ export function ReviewPanel({
     },
     [onDirtyChange],
   );
-  async function refresh() {
+  const readDiff = async (path: string, staged: boolean) => {
+    const value = await window.workspace.invoke<string | { diff: string }>(
+      "git.diff",
+      { ...scope, path, staged },
+    );
+    return (
+      (typeof value === "string" ? value : value.diff) ||
+      "No differences in this selection."
+    );
+  };
+  const reading = useRef(0);
+  /** `quiet` keeps what is shown until the new state is known. */
+  async function refresh(quiet = false) {
+    if (quiet && reading.current) return;
     const ticket = ++refreshTicket.current;
-    setLoading(true);
-    setLoadError("");
+    reading.current++;
+    if (!quiet) {
+      setLoading(true);
+      setLoadError("");
+    }
     try {
       const [git, entries, trees] = await Promise.allSettled([
         window.workspace.invoke<GitStatus>("git.status", scope),
@@ -150,16 +184,30 @@ export function ReviewPanel({
         window.workspace.invoke<Worktree[]>("worktree.list", scope),
       ]);
       if (ticket !== refreshTicket.current) return;
-      if (entries.status === "fulfilled") setFiles(entries.value);
+      // The core is restarting or the host is away: keep the last known state.
+      if (quiet && entries.status === "rejected" && git.status === "rejected")
+        return;
+      if (entries.status === "fulfilled")
+        setFiles((current) => unchanged(current, entries.value));
       else {
         setFiles([]);
         // A location that vanished returns the Files view to the folder root.
         if (directory && controlled) setDirectory("");
-        else report(entries.reason);
+        else if (!quiet) report(entries.reason);
       }
       if (git.status === "fulfilled") {
-        setStatus(git.value);
+        setStatus((current) => unchanged(current, git.value));
+        setLoadError("");
         void checkDraft();
+        const open = diffRef.current;
+        if (quiet && open.text && open.path)
+          void readDiff(open.path, open.staged)
+            .then((text) => {
+              const now = diffRef.current;
+              if (now.path === open.path && now.staged === open.staged)
+                if (now.text) setDiff(text);
+            })
+            .catch(() => {});
         summary.current?.({
           branch: git.value.branch,
           changes: git.value.files.length,
@@ -176,16 +224,20 @@ export function ReviewPanel({
           message,
         });
       }
-      setWorktrees(trees.status === "fulfilled" ? trees.value : []);
+      const list = trees.status === "fulfilled" ? trees.value : [];
+      setWorktrees((current) => unchanged(current, list));
     } catch (e) {
       if (ticket === refreshTicket.current) {
         setLoadError(gitProblem(e));
         report(e);
       }
     } finally {
+      reading.current--;
       if (ticket === refreshTicket.current) setLoading(false);
     }
   }
+  const quietRefresh = useRef(() => Promise.resolve());
+  quietRefresh.current = () => refresh(true);
   useEffect(() => {
     request.current++;
     setSelected(null);
@@ -197,6 +249,41 @@ export function ReviewPanel({
   useEffect(() => {
     void refresh();
   }, [project.id, worktreePath, directory, refreshRevision]);
+  // Agents and other programs change files: read again when a turn or process
+  // ends, when the window comes back, and now and then while it is visible.
+  const firstActivity = useRef(true);
+  useEffect(() => {
+    if (firstActivity.current) firstActivity.current = false;
+    else void quietRefresh.current();
+  }, [activity]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const slow = collapsed || !!project.hostId || isRemoteBrowser;
+    const next = (took: number) => {
+      if (stopped) return;
+      clearTimeout(timer);
+      // A slow repository is read less often: at most a twentieth of the time.
+      timer = setTimeout(read, Math.max(slow ? 15_000 : 4_000, took * 20));
+    };
+    const read = async () => {
+      const start = performance.now();
+      if (!document.hidden) await quietRefresh.current();
+      next(performance.now() - start);
+    };
+    const back = () => {
+      if (!document.hidden) void read();
+    };
+    next(0);
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [collapsed, project.hostId]);
   function canDiscard() {
     return (
       !selected ||
@@ -219,6 +306,7 @@ export function ReviewPanel({
       if (ticket !== request.current) return;
       setSelected(file);
       setContent(file.content);
+      setOpened((n) => n + 1);
       setDiff("");
     } catch (e) {
       report(e);
@@ -232,15 +320,10 @@ export function ReviewPanel({
         await open({ name: path, path, type: "file" });
         return;
       }
-      const value = await window.workspace.invoke<string | { diff: string }>(
-        "git.diff",
-        { ...scope, path, staged },
-      );
+      const text = await readDiff(path, staged);
       if (ticket !== request.current) return;
-      setDiff(
-        (typeof value === "string" ? value : value.diff) ||
-          "No differences in this selection.",
-      );
+      setDiffOf({ path, staged });
+      setDiff(text);
       setSelected(null);
     } catch (e) {
       report(e);
@@ -295,6 +378,10 @@ export function ReviewPanel({
       report(e);
     }
   }
+  const stagedCount = status.files.filter(
+    (f) => f.index !== " " && f.index !== "?",
+  ).length;
+  const shownPath = selected?.path || diffOf.path;
   return (
     <aside
       className={"review-panel" + (collapsed ? " panel-collapsed" : "")}
@@ -426,9 +513,7 @@ export function ReviewPanel({
             {assistAvailable() ? (
               <button
                 className="button ghost small assist-suggest"
-                disabled={status.files.every(
-                  (f) => f.index === " " || f.index === "?",
-                )}
+                disabled={!stagedCount}
                 title="Preview the staged diff, then generate an editable draft"
                 onClick={() => void suggestMessage()}
               >
@@ -438,7 +523,12 @@ export function ReviewPanel({
             ) : null}
             <button
               className="secondary full"
-              disabled={!message.trim()}
+              disabled={!message.trim() || !stagedCount}
+              title={
+                stagedCount
+                  ? undefined
+                  : "Stage a file first: use the check mark beside it"
+              }
               onClick={() => void commit()}
             >
               <GitCommitHorizontal size={14} />
@@ -465,10 +555,20 @@ export function ReviewPanel({
               {directory ? "/" + directory : ""}
             </span>
           </div>
-          {controlled && !worktreePath && directory ? (
-            <p className="files-hint">
-              New sessions open in the folder shown here.
-            </p>
+          {onLaunchDirectory &&
+          !worktreePath &&
+          directory !== launchDirectory ? (
+            <div className="files-hint files-launch">
+              <span>
+                New sessions open in {launchDirectory || project.name}.
+              </span>
+              <button
+                className="button small"
+                onClick={() => onLaunchDirectory(directory)}
+              >
+                Open them here
+              </button>
+            </div>
           ) : null}
           <div className="file-list">
             {!loading && !files.length ? (
@@ -488,6 +588,12 @@ export function ReviewPanel({
                 <span>{file.name}</span>
               </button>
             ))}
+            {files.length >= 2000 ? (
+              <p className="files-hint">
+                Only the first 2,000 items are shown. Use a Shell here to see
+                the rest.
+              </p>
+            ) : null}
           </div>
         </>
       ) : null}
@@ -651,14 +757,17 @@ export function ReviewPanel({
           className={"editor-overlay" + (expanded ? " editor-expanded" : "")}
         >
           <header>
-            <span title={selected?.path || "Selected diff"}>
+            <span title={shownPath}>
               <span className="editor-file-name">
-                {selected?.path.split("/").pop() || "Selected diff"}
+                {shownPath.split("/").pop()}
               </span>
-              {selected?.path.includes("/") ? (
+              {shownPath.includes("/") ? (
                 <span className="editor-file-dir">
-                  {selected.path.split("/").slice(0, -1).join("/")}
+                  {shownPath.split("/").slice(0, -1).join("/")}
                 </span>
+              ) : null}
+              {!selected ? (
+                <small>{diffOf.staged ? " · Staged" : " · Not staged"}</small>
               ) : null}
               {selected ? (
                 <small role="status">
@@ -731,7 +840,7 @@ export function ReviewPanel({
               onSave={() => {
                 if (selected && content !== selected.content) void save();
               }}
-              key={selected ? selected.path + selected.hash : "diff"}
+              key={selected ? `${opened}:${selected.path}` : "diff"}
               content={selected ? content : diff}
               path={selected?.path || "changes.diff"}
               readOnly={!selected}

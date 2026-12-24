@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, Plus, X } from "lucide-react";
+import { ArrowUpRight, GripVertical, Plus, X } from "lucide-react";
 import type {
   Attempt,
   Capability,
@@ -11,7 +11,12 @@ import type {
 } from "../shared/contracts";
 import { createId } from "./id";
 import { savedModels } from "./LaunchBar";
-import { capability, providerName } from "./sessions";
+import {
+  capability,
+  errorText,
+  launchUncertain,
+  providerName,
+} from "./sessions";
 import { ProviderGlyph, StatusBadge } from "./ui";
 import { TaskTeamSection, TeamCardMeta, useTeamBoard } from "./TaskTeam";
 
@@ -48,7 +53,7 @@ export function Board({
   sessions: Session[];
   selectedTaskId: string;
   onSelectTask: (id: string) => void;
-  onNewTask: () => void;
+  onNewTask: (status?: TaskStatus) => void;
   onEditTask: (task: Task) => void;
   onStartAttempt: (task: Task) => void;
   onOpenSession: (sessionId: string) => void;
@@ -82,7 +87,7 @@ export function Board({
             {modeSwitch}
           </div>
         </div>
-        <button className="button small" onClick={onNewTask}>
+        <button className="button small" onClick={() => onNewTask()}>
           <Plus size={14} />
           New task
         </button>
@@ -130,18 +135,15 @@ export function Board({
                         e.dataTransfer.setData("text/plain", t.id)
                       }
                     >
-                      <button
+                      {/* The whole card drags; the status menu below does
+                          the same without a pointer. */}
+                      <span
                         className="board-drag-handle"
-                        draggable
-                        aria-label={"Drag task " + t.title}
-                        title="Drag to another work stage"
-                        onDragStart={(e) => {
-                          e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData("text/plain", t.id);
-                        }}
+                        aria-hidden="true"
+                        title="Drag to another column"
                       >
-                        Move
-                      </button>
+                        <GripVertical size={13} />
+                      </span>
                       <button
                         className="card-title"
                         onClick={() => onSelectTask(t.id)}
@@ -175,7 +177,11 @@ export function Board({
                     </article>
                   );
                 })}
-              <button className="board-add" onClick={onNewTask}>
+              <button
+                className="board-add"
+                aria-label={`Add task to ${column.label}`}
+                onClick={() => onNewTask(column.id)}
+              >
                 <Plus size={13} />
                 Add task
               </button>
@@ -313,22 +319,40 @@ export function Board({
   );
 }
 
+/** Why the form's request failed, where the owner is looking. */
+const FormError = ({ message }: { message: string }) =>
+  message ? (
+    <p className="form-error" role="alert">
+      {message}
+    </p>
+  ) : null;
+
 export function TaskModal({
   existing,
   projectId,
-  close,
+  status: initialStatus = "backlog",
+  close: dismiss,
   created,
-  report,
 }: {
   existing?: Task;
   projectId: string;
+  /** The column a new task starts in. */
+  status?: TaskStatus;
   close: () => void;
   created: (id: string) => void;
-  report: (e: unknown) => void;
 }) {
+  // Fixed when the form opens; pressing the shortcut again changes nothing.
+  const [status] = useState(initialStatus);
   const [title, setTitle] = useState(existing?.title || "");
   const [description, setDescription] = useState(existing?.description || "");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const close = () => {
+    const changed =
+      title !== (existing?.title || "") ||
+      description !== (existing?.description || "");
+    if (!changed || confirm("Discard what you typed in this task?")) dismiss();
+  };
   return (
     <div className="modal-backdrop">
       <form
@@ -339,6 +363,7 @@ export function TaskModal({
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
+          setError("");
           try {
             const task = await window.workspace.invoke<Task>(
               existing ? "task.update" : "task.create",
@@ -348,11 +373,12 @@ export function TaskModal({
                 projectId,
                 title,
                 description,
+                ...(existing ? {} : { status }),
               },
             );
             created(task.id);
           } catch (e) {
-            report(e);
+            setError(errorText(e));
           } finally {
             setBusy(false);
           }
@@ -360,7 +386,9 @@ export function TaskModal({
       >
         <header>
           <div>
-            <div className="eyebrow">Board</div>
+            <div className="eyebrow">
+              Board{existing ? "" : ` · ${statusLabel(status)}`}
+            </div>
             <h2 id="task-title">{existing ? "Edit task" : "Create a task"}</h2>
           </div>
           <button
@@ -390,6 +418,7 @@ export function TaskModal({
             placeholder="Add context, constraints, or an intended outcome."
           />
         </label>
+        <FormError message={error} />
         <footer>
           <button type="button" className="button ghost" onClick={close}>
             Cancel
@@ -410,15 +439,13 @@ const ATTEMPT_PROVIDERS = ["shell", "claude", "codex"] as const;
 export function AttemptModal({
   task,
   capabilities,
-  close,
+  close: dismiss,
   created,
-  report,
 }: {
   task: Task;
   capabilities: Capability[];
   close: () => void;
   created: (result: { attempt: Attempt; session: Session }) => void;
-  report: (e: unknown) => void;
 }) {
   const [provider, setProvider] = useState<Provider>("shell");
   const runWithId = useId();
@@ -428,11 +455,22 @@ export function AttemptModal({
     key: string;
     payload: Record<string, unknown>;
   } | null>(null);
-  const createdTree = useRef<string | null>(null);
+  /** A worktree this form already created; a retry uses it, not another one. */
+  const [createdTree, setCreatedTree] = useState("");
+  const [error, setError] = useState("");
   const [launchPending, setLaunchPending] = useState(false);
-  const [prompt, setPrompt] = useState(
-    task.description ? task.title + "\n\n" + task.description : task.title,
-  );
+  const suggested = task.description
+    ? task.title + "\n\n" + task.description
+    : task.title;
+  const [prompt, setPrompt] = useState(suggested);
+  const close = () => {
+    if (
+      provider === "shell" ||
+      prompt === suggested ||
+      confirm("Discard the first message you wrote?")
+    )
+      dismiss();
+  };
   const [trees, setTrees] = useState<Worktree[]>([]);
   const [path, setPath] = useState("");
   const [newTree, setNewTree] = useState(false);
@@ -454,15 +492,16 @@ export function AttemptModal({
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
+          setError("");
           try {
-            let worktreePath = createdTree.current || path;
-            if (newTree && !createdTree.current && !launch.current) {
+            let worktreePath = newTree ? createdTree : path;
+            if (newTree && !createdTree && !launch.current) {
               const tree = await window.workspace.invoke<Worktree>(
                 "worktree.create",
                 { projectId: task.projectId, branch },
               );
               worktreePath = tree.path;
-              createdTree.current = tree.path;
+              setCreatedTree(tree.path);
             }
             if (!launch.current)
               launch.current = {
@@ -489,7 +528,14 @@ export function AttemptModal({
             });
             created(result);
           } catch (e) {
-            report(e);
+            const message = errorText(e);
+            setError(message);
+            // Nothing started: the form opens again for another try. Only an
+            // unclear outcome keeps the same launch, so it can't start twice.
+            if (!launchUncertain(message)) {
+              launch.current = null;
+              setLaunchPending(false);
+            }
           } finally {
             setBusy(false);
           }
@@ -588,7 +634,7 @@ export function AttemptModal({
               <datalist id={provider + "-attempt-models"}>
                 <option
                   value={
-                    provider === "claude" ? "claude-opus-4-6" : "gpt-6.1-sol"
+                    provider === "claude" ? "claude-opus-5-6" : "gpt-6.1-sol"
                   }
                 />
               </datalist>
@@ -632,6 +678,7 @@ export function AttemptModal({
               New branch
               <input
                 required
+                readOnly={!!createdTree}
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
                 placeholder="feature/my-task"
@@ -644,6 +691,7 @@ export function AttemptModal({
             ? "The shell starts in the selected working directory."
             : "Uses your installed CLI and its sign-in. The first message, if any, is sent once at launch."}
         </p>
+        <FormError message={error} />
         <footer>
           <button className="button ghost" type="button" onClick={close}>
             Cancel

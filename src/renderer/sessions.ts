@@ -136,6 +136,14 @@ export function shortPath(full: string, home?: string) {
     : full;
 }
 
+/** Whether a failed launch may have started anyway, so a retry must reuse its key. */
+export const launchUncertain = (message: string) =>
+  /uncertain|outcome unknown|outcome is unknown|outcome may be unknown|timed out|interrupted|reconnect|connection (was )?(lost|closed)|disconnected|shutting down|core stopped/i.test(
+    message,
+  );
+/** The message itself, without Electron's or JavaScript's wrapping. */
 export function errorText(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return (error instanceof Error ? error.message : String(error))
+    .replace(/^(Error: )?Error invoking remote method '[^']+': /, "")
+    .replace(/^Error: /, "");
 }

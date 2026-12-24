@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Ellipsis,
   GitFork,
@@ -33,6 +33,7 @@ import { endSession } from "./session-actions";
 /** One session: identity, state and controls above its terminal. */
 export function SessionView({
   session,
+  focusRequest = 0,
   project,
   title,
   onResume,
@@ -46,6 +47,8 @@ export function SessionView({
   clearHandoff,
 }: {
   session: Session;
+  /** Raised when the owner explicitly opens this session. */
+  focusRequest?: number;
   project?: Project;
   title: string;
   onResume: (session: Session) => void;
@@ -130,7 +133,10 @@ export function SessionView({
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  /** False once Escape or "Suggest name" gave up the typed name. */
+  const renamingRef = useRef(false);
   const startRename = () => {
+    renamingRef.current = true;
     setDraft(session.title || title);
     setRenaming(true);
   };
@@ -143,6 +149,7 @@ export function SessionView({
         title: draft,
         titleRevision: session.titleRevision ?? 0,
       });
+      renamingRef.current = false;
       setRenaming(false);
     } catch (error) {
       report(error);
@@ -152,6 +159,7 @@ export function SessionView({
   };
   const [naming, setNaming] = useState(false);
   const suggestName = async () => {
+    renamingRef.current = false;
     setRenaming(false);
     const provider = await loadAssistProvider().catch(() => "");
     if (provider) setNaming(true);
@@ -194,13 +202,20 @@ export function SessionView({
                   placeholder={name}
                   onChange={(event) => setDraft(event.target.value)}
                   onFocus={(event) => event.target.select()}
-                  onBlur={() => !saving && setRenaming(false)}
+                  // Leaving the field keeps the new name, as in the sidebar.
+                  onBlur={() => {
+                    if (saving || !renamingRef.current) return;
+                    if (draft.trim() === (session.title || title))
+                      setRenaming(false);
+                    else void rename();
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault();
                       void rename();
                     } else if (event.key === "Escape") {
                       event.preventDefault();
+                      renamingRef.current = false;
                       setRenaming(false);
                     }
                   }}
@@ -412,7 +427,7 @@ export function SessionView({
                   title={
                     session.provider === "claude"
                       ? "Continue this Claude conversation in a new session"
-                      : "Open Codex's own list of earlier conversations here"
+                      : "Continue this Codex conversation in a new session"
                   }
                 >
                   <History size={13} />
@@ -497,6 +512,7 @@ export function SessionView({
           key={session.id}
           session={session}
           label={title}
+          focusRequest={focusRequest}
           onViewer={setViewerId}
           endedNotice={false}
           imagePasteRequest={imagePasteRequest}

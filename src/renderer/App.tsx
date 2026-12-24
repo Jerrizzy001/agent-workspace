@@ -1,7 +1,14 @@
 import { WorkspaceDataPanel } from "./WorkspaceDataPanel";
 import { createId } from "./id";
 import { endSession } from "./session-actions";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Bell,
   ChevronDown,
@@ -44,6 +51,7 @@ import type {
   Session,
   Snapshot,
   Task,
+  TaskStatus,
 } from "../shared/contracts";
 import { ReviewPanel, type ReviewSummary } from "./ReviewPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -69,6 +77,8 @@ import { AssistSettings, assistAvailable, openAssistSettings } from "./assist";
 import { dictationAvailable, openDictationSettings } from "./dictation";
 import { registerLeaveGuard } from "./leaveWorkspace";
 import { mergeSnapshot } from "./snapshot";
+import { useMenu } from "./menu";
+import { NARROW } from "./layout";
 import { paletteMatches } from "./palette-search";
 import { FirstRunChecklist, installHints } from "./FirstRunChecklist";
 import {
@@ -81,6 +91,7 @@ import {
 import {
   capability,
   errorText,
+  launchUncertain,
   isOpen,
   orderSessions,
   providerName,
@@ -122,6 +133,8 @@ function store(key: string, value: string) {
 }
 type View = "terminals" | "board" | "canvas";
 type BoardMode = "sessions" | "tasks";
+type LaunchDraft = Pick<LaunchChoices, "prompt" | "worktreePath">;
+const emptyDraft: LaunchDraft = { prompt: "", worktreePath: "" };
 type LaunchProblem = {
   provider: Provider;
   message: string;
@@ -144,18 +157,30 @@ export default function App() {
   const [sessionId, setSessionId] = useState(() => stored("session"));
   const [taskId, setTaskId] = useState("");
   const [modalTask, setModalTask] = useState<Task | undefined>();
+  const [taskColumn, setTaskColumn] = useState<TaskStatus>("backlog");
   const [view, setView] = useState<View>("terminals");
   const [boardMode, setBoardMode] = useState<BoardMode>(() =>
     stored("board") === "tasks" ? "tasks" : "sessions",
   );
   const [browsing, setBrowsing] = useState(false);
+  /** Where new sessions open, and where the Files panel is, per folder. */
   const [targets, setTargets] = useState<Record<string, string>>({});
-  const [choices, setChoices] = useState<LaunchChoices>(() => ({
-    models: savedModels(),
-    prompt: "",
-    worktreePath: "",
-    profileId: "",
-  }));
+  const [browsed, setBrowsed] = useState<Record<string, string>>({});
+  const [defaults, setDefaults] = useState<
+    Pick<LaunchChoices, "models" | "profileId">
+  >(() => ({ models: savedModels(), profileId: "" }));
+  // A first message and worktree belong to the folder they were entered for;
+  // another folder's sessions never receive them.
+  const [drafts, setDrafts] = useState<Record<string, LaunchDraft>>({});
+  const setDraft = (id: string, patch: Partial<LaunchDraft>) =>
+    setDrafts((current) => ({
+      ...current,
+      [id]: { ...emptyDraft, ...current[id], ...patch },
+    }));
+  const choices: LaunchChoices = {
+    ...defaults,
+    ...(drafts[projectId] ?? emptyDraft),
+  };
   const profiles = useProfiles();
   const [profilesPanel, setProfilesPanel] = useState(false);
   useEffect(() => {
@@ -184,9 +209,9 @@ export default function App() {
     setFilesOpen(false);
     setMobilePane("terminal");
     requestAnimationFrame(() => {
-      (window.matchMedia("(min-width: 901px)").matches
-        ? filesToggle
-        : mobileFiles
+      (window.matchMedia(NARROW).matches
+        ? mobileFiles
+        : filesToggle
       ).current?.focus();
     });
   };
@@ -196,7 +221,7 @@ export default function App() {
   // the page behind is inert, Escape closes it and focus goes back.
   useEffect(() => {
     if (!drawer) return;
-    const narrow = window.matchMedia("(max-width: 900px)");
+    const narrow = window.matchMedia(NARROW);
     const panel = drawerPanel.current;
     if (!narrow.matches || !panel) {
       setDrawer(false);
@@ -250,6 +275,13 @@ export default function App() {
   const [sshPanel, setSSHPanel] = useState(false);
   const [teamPanel, setTeamPanel] = useState(false);
   const [folderMenu, setFolderMenu] = useState(false);
+  const folderMenuPanel = useRef<HTMLDivElement>(null);
+  useMenu(folderMenuPanel, folderMenu, () => setFolderMenu(false));
+  /** Asks the shown terminal to take the keyboard after an explicit open. */
+  const [focusRequest, setFocusRequest] = useState({ sessionId: "", count: 0 });
+  const focusTerminal = (sessionId: string) =>
+    setFocusRequest(({ count }) => ({ sessionId, count: count + 1 }));
+  const [backupDismissed, setBackupDismissed] = useState("");
   const [showEnded, setShowEnded] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [reviewOverride, setReviewOverride] = useState<string | null>(null);
@@ -369,6 +401,11 @@ export default function App() {
         (attempt && project && attempt.worktreePath !== project.path
           ? attempt.worktreePath
           : undefined);
+  // Changes when any of this folder's sessions ends a turn or a process, so
+  // Changes can be read again without asking.
+  const folderActivity = folderSessions
+    .map((s) => `${s.id}:${s.status}:${s.activity ?? ""}`)
+    .join();
   const allSessions = useMemo(
     () => orderSessions(snapshot.sessions),
     [snapshot.sessions],
@@ -420,6 +457,13 @@ export default function App() {
   renaming.current = renamingId;
   const visibleSession = useRef("");
   visibleSession.current = view === "terminals" ? session?.id || "" : "";
+  // A notification can be clicked long after it appeared: it must see the
+  // folder, session and unsaved edits of that moment.
+  const openById = useRef((_id: string) => {});
+  openById.current = (id) => {
+    const latest = snapshot.sessions.find((x) => x.id === id);
+    if (latest) openSession(latest);
+  };
   const dismissToast = (id: string) =>
     setToasts((current) => current.filter((t) => t.id !== id));
   useEffect(() => {
@@ -465,7 +509,7 @@ export default function App() {
           const note = new Notification(title, { body: detail, tag: s.id });
           note.onclick = () => {
             window.focus();
-            openSession(s);
+            openById.current(s.id);
           };
         } catch {}
       }
@@ -482,7 +526,7 @@ export default function App() {
       }
     }
     previous.current = next;
-    // openSession is stable enough for a notification click.
+    // Clicks go through openById, which always sees the latest state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot.sessions]);
   useEffect(() => {
@@ -493,12 +537,12 @@ export default function App() {
 
   // ---- Navigation
   function chooseProject(id: string) {
-    if (id !== projectId && !canNavigate()) return;
+    if (id !== projectId && !canNavigate()) return false;
     setDrawer(false);
     setBrowsing(false);
     setProblem(null);
     setFolderMenu(false);
-    if (id === projectId) return;
+    if (id === projectId) return true;
     setProjectId(id);
     setTaskId("");
     setGit(null);
@@ -506,8 +550,8 @@ export default function App() {
       snapshot.sessions.filter((s) => s.projectId === id && isOpen(s)),
     )[0];
     setSessionId(first?.id || "");
-    setChoices((current) => ({ ...current, worktreePath: "" }));
     setReviewOverride(null);
+    return true;
   }
   function openSession(s: Session, draft?: string) {
     const sessionAttempt = s.attemptId
@@ -539,6 +583,7 @@ export default function App() {
       draft ? { sessionId: s.id, generation: s.generation, text: draft } : null,
     );
     setSessionId(s.id);
+    focusTerminal(s.id);
     setBrowsing(false);
     setView("terminals");
     setMobilePane("terminal");
@@ -566,6 +611,7 @@ export default function App() {
         setProjectId(added.id);
         setTaskId("");
         setGit(null);
+        setReviewOverride(null);
         setView("terminals");
         setMobilePane("terminal");
         setSessionId(
@@ -608,11 +654,19 @@ export default function App() {
       );
       setSessionId(result.session.id);
       if (!stay) {
+        focusTerminal(result.session.id);
         setView("terminals");
         setMobilePane("terminal");
       }
-      if (provider !== "shell" && payload.prompt)
-        setChoices((current) => ({ ...current, prompt: "" }));
+      if (payload.prompt) {
+        // Only the message that was just sent, and only in its own folder.
+        const folder = String(payload.projectId);
+        setDrafts((current) =>
+          current[folder]?.prompt === payload.prompt
+            ? { ...current, [folder]: { ...current[folder], prompt: "" } }
+            : current,
+        );
+      }
       return result.session;
     } catch (e) {
       const message = errorText(e);
@@ -621,9 +675,7 @@ export default function App() {
         message,
         kind: /not installed/.test(message)
           ? "missing"
-          : /uncertain|outcome unknown|outcome is unknown|timed out|interrupted/i.test(
-                message,
-              )
+          : launchUncertain(message)
             ? "uncertain"
             : "error",
         retry: { key, payload },
@@ -749,6 +801,15 @@ export default function App() {
     }
   }
 
+  /** Opens the new-task form; an open form keeps what was typed in it. */
+  const newTask = useCallback((status: TaskStatus = "backlog") => {
+    setTaskColumn(status);
+    setModal((m) => {
+      if (m && m !== "palette") return m;
+      return "task";
+    });
+  }, []);
+
   // ---- Keyboard
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -765,30 +826,27 @@ export default function App() {
       const k = e.key.toLowerCase();
       if (k === "k") {
         e.preventDefault();
-        setModal((m) => (m === "palette" ? null : "palette"));
+        // An open form keeps what was typed in it.
+        setModal((m) => (m === "palette" ? null : (m ?? "palette")));
       } else if (k === "o" && window.workspace.browseDirectory) {
         e.preventDefault();
         browse();
       } else if (k === "n" && projectId) {
         e.preventDefault();
-        setModalTask(undefined);
-        setModal("task");
+        newTask();
       }
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [projectId, browse]);
+  }, [projectId, browse, newTask]);
   // ---- Application menu (desktop): the same actions as the shortcuts.
   const menuRef = useRef<(action: MenuAction) => void>(() => {});
   menuRef.current = (action) => {
     if (action === "settings") setSettingsPanel(true);
-    else if (action === "palette") setModal("palette");
+    else if (action === "palette") setModal((m) => m ?? "palette");
     else if (action === "open-folder") browse();
-    else if (action === "new-task" && projectId) {
-      setModalTask(undefined);
-      setModal("task");
-    } else if (action === "view-terminals" && projectId)
-      switchView("terminals");
+    else if (action === "new-task" && projectId) newTask();
+    else if (action === "view-terminals" && projectId) switchView("terminals");
     else if (action === "view-board" && projectId) switchView("board");
     else if (action === "view-canvas" && projectId) switchView("canvas");
     else if (action === "toggle-sidebar") toggleSidebar(!sidebarCollapsed);
@@ -909,9 +967,7 @@ export default function App() {
     ]);
     if (choice === "open") chooseProject(p.id);
     else if (choice === "new-task") {
-      chooseProject(p.id);
-      setModalTask(undefined);
-      setModal("task");
+      if (chooseProject(p.id)) newTask();
     } else if (choice === "copy-path")
       void navigator.clipboard?.writeText(p.path).catch(() => {});
     else if (choice === "remove") void hideProject(p);
@@ -1283,7 +1339,11 @@ export default function App() {
               capabilities={projectCapabilities}
               choices={choices}
               onChoices={(next) => {
-                setChoices(next);
+                setDefaults({ models: next.models, profileId: next.profileId });
+                setDraft(project.id, {
+                  prompt: next.prompt,
+                  worktreePath: next.worktreePath,
+                });
                 try {
                   localStorage.setItem(
                     "workspace.launch.models",
@@ -1368,13 +1428,19 @@ export default function App() {
                 <button
                   className="icon-button"
                   aria-label="Folder actions"
+                  aria-haspopup="menu"
                   aria-expanded={folderMenu}
                   onClick={() => setFolderMenu((open) => !open)}
                 >
                   <Ellipsis size={17} />
                 </button>
                 {folderMenu ? (
-                  <div className="popover menu" role="menu">
+                  <div
+                    ref={folderMenuPanel}
+                    className="popover menu"
+                    role="menu"
+                    aria-label="Folder actions"
+                  >
                     <button
                       role="menuitem"
                       onClick={() => {
@@ -1390,8 +1456,7 @@ export default function App() {
                       role="menuitem"
                       onClick={() => {
                         setFolderMenu(false);
-                        setModalTask(undefined);
-                        setModal("task");
+                        newTask();
                       }}
                     >
                       New task
@@ -1418,12 +1483,29 @@ export default function App() {
             </button>
           </div>
         ) : null}
+        {snapshot.backupProblem &&
+        snapshot.backupProblem !== backupDismissed ? (
+          <div className="error-banner notice-banner" role="status">
+            <span>{snapshot.backupProblem}</span>
+            <button
+              aria-label="Dismiss backup notice"
+              onClick={() => setBackupDismissed(snapshot.backupProblem!)}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        ) : null}
         {showBrowser ? (
           <div className="browser-with-setup">
-            {!snapshot.projects.length ||
-            snapshot.capabilities.some(
-              (c) => c.name === "tmux" && !c.available,
-            ) ? (
+            {/* Until the core has answered, nothing is known about the tools. */}
+            {coreReason || !snapshot.capabilities.length ? (
+              <p className="core-waiting" role="status">
+                {coreReason || "Starting the workspace…"}
+              </p>
+            ) : !snapshot.projects.length ||
+              snapshot.capabilities.some(
+                (c) => c.name === "tmux" && !c.available,
+              ) ? (
               <FirstRunChecklist
                 capabilities={snapshot.capabilities}
                 onCheckAgain={reload}
@@ -1563,6 +1645,11 @@ export default function App() {
                       {session ? (
                         <SessionView
                           key={session.id}
+                          focusRequest={
+                            focusRequest.sessionId === session.id
+                              ? focusRequest.count
+                              : 0
+                          }
                           session={session}
                           project={project}
                           title={titleOf(session)}
@@ -1589,6 +1676,7 @@ export default function App() {
                           target={target}
                           worktree={choices.worktreePath}
                           chips={launchChips}
+                          firstMessage={choices.prompt.trim()}
                           capabilities={projectCapabilities}
                           launching={launching}
                           disabledReason={disabledReason}
@@ -1630,10 +1718,7 @@ export default function App() {
                       sessions={snapshot.sessions}
                       selectedTaskId={taskId}
                       onSelectTask={setTaskId}
-                      onNewTask={() => {
-                        setModalTask(undefined);
-                        setModal("task");
-                      }}
+                      onNewTask={newTask}
                       onEditTask={(t) => {
                         setModalTask(t);
                         setModal("edit-task");
@@ -1696,22 +1781,32 @@ export default function App() {
                     report={report}
                     onDirtyChange={setEditorDirty}
                     refreshRevision={reviewRefresh}
-                    directory={reviewTree ? undefined : target}
+                    directory={
+                      reviewTree ? undefined : (browsed[projectId] ?? target)
+                    }
                     onDirectoryChange={
                       reviewTree
                         ? undefined
                         : (path) =>
-                            setTargets((current) => ({
+                            setBrowsed((current) => ({
                               ...current,
                               [project.id]: path,
                             }))
                     }
+                    launchDirectory={target}
+                    onLaunchDirectory={(path) =>
+                      setTargets((current) => ({
+                        ...current,
+                        [project.id]: path,
+                      }))
+                    }
+                    activity={folderActivity}
                     onOpenWorktree={(tree, provider) => {
                       if (!canNavigate()) return;
                       const location =
                         tree.path === project.path ? "" : tree.path;
                       setReviewOverride(location);
-                      setChoices((c) => ({ ...c, worktreePath: location }));
+                      setDraft(project.id, { worktreePath: location });
                       if (provider)
                         void invokeLaunch(provider, createId(), {
                           projectId: project.id,
@@ -1905,6 +2000,7 @@ export default function App() {
         <TaskModal
           existing={modal === "edit-task" ? modalTask : undefined}
           projectId={project.id}
+          status={taskColumn}
           close={() => setModal(null)}
           created={(id) => {
             setTaskId(id);
@@ -1914,7 +2010,6 @@ export default function App() {
             setView("board");
             setBoardMode("tasks");
           }}
-          report={report}
         />
       ) : null}
       {modal === "attempt" && modalTask ? (
@@ -1926,7 +2021,6 @@ export default function App() {
             setModal(null);
             openSession(result.session);
           }}
-          report={report}
         />
       ) : null}
       {modal === "palette" ? (
@@ -2063,10 +2157,7 @@ export default function App() {
                     id: "task",
                     label: "Create task",
                     hint: `${modKey} N`,
-                    run: () => {
-                      setModalTask(undefined);
-                      setModal("task");
-                    },
+                    run: () => newTask(),
                   },
                   {
                     id: "note",
@@ -2117,6 +2208,7 @@ function Launchpad({
   target,
   worktree,
   chips,
+  firstMessage,
   capabilities,
   launching,
   disabledReason,
@@ -2135,6 +2227,8 @@ function Launchpad({
   worktree: string;
   /** Profile and model each provider will launch with, when set. */
   chips: Partial<Record<Provider, string>>;
+  /** Entered in Launch options; Claude or Codex receives it on opening. */
+  firstMessage: string;
   capabilities: Snapshot["capabilities"];
   launching: Provider | null;
   disabledReason: string;
@@ -2158,8 +2252,16 @@ function Launchpad({
         <div className="launchpad-card">
           <h2>{where}</h2>
           <p className="launchpad-sub">
-            Choose an agent or a shell. Nothing runs until you type.
+            {firstMessage
+              ? "Choose an agent or a shell. Claude or Codex starts working on your first message right away."
+              : "Choose an agent or a shell. Nothing runs until you type."}
           </p>
+          {firstMessage ? (
+            <p className="launchpad-message">
+              <strong>First message</strong>
+              <span title={firstMessage}>{firstMessage}</span>
+            </p>
+          ) : null}
           <div className="launchpad-options">
             {providers.map((provider) => {
               const cap = capability(capabilities, provider);
@@ -2548,6 +2650,11 @@ function Palette({
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const listId = useId();
+  const current = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    current.current?.scrollIntoView({ block: "nearest" });
+  }, [active, query]);
   const matches = paletteMatches(items, query).slice(0, 40);
   const run = (index: number) => {
     const item = matches[index];
@@ -2571,6 +2678,13 @@ function Palette({
             placeholder="Search folders, sessions and commands…"
             value={query}
             aria-label="Search folders, sessions and commands"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={
+              matches[active] ? `${listId}-${active}` : undefined
+            }
             onChange={(e) => {
               setQuery(e.target.value);
               setActive(0);
@@ -2590,22 +2704,36 @@ function Palette({
           />
           <kbd>esc</kbd>
         </div>
-        <div className="palette-options">
+        <div
+          className="palette-options"
+          id={listId}
+          role="listbox"
+          aria-label="Results"
+        >
           {matches.map((item, index) => (
-            <button
+            <div
               key={item.id}
-              className={index === active ? "active" : ""}
-              onMouseEnter={() => setActive(index)}
+              id={`${listId}-${index}`}
+              ref={index === active ? current : undefined}
+              role="option"
+              aria-selected={index === active}
+              className={"palette-option" + (index === active ? " active" : "")}
+              onMouseMove={() => setActive(index)}
               onClick={() => run(index)}
             >
               <span>{item.label}</span>
               {item.hint ? <span className="muted">{item.hint}</span> : null}
-            </button>
+            </div>
           ))}
-          {!matches.length ? (
-            <p className="palette-empty">No matches.</p>
-          ) : null}
         </div>
+        <p
+          className={matches.length ? "sr-only" : "palette-empty"}
+          role="status"
+        >
+          {matches.length
+            ? `${matches.length} ${matches.length === 1 ? "result" : "results"}`
+            : "No matches."}
+        </p>
       </section>
     </div>
   );

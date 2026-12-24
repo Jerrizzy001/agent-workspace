@@ -784,12 +784,43 @@ export function CanvasView({
     );
     save({ ...positions(), [nodeId]: target.position });
   }
-  const changes = useCallback(
-    (changes: NodeChange<Node<CanvasData>>[]) =>
-      setNodes((n) => applyNodeChanges(changes, n)),
+  const changes = useCallback((changes: NodeChange<Node<CanvasData>>[]) => {
+    setNodes((n) => applyNodeChanges(changes, n));
+    // Arrow keys move a card without a drag: save once they stop. Undo
+    // returns to where the card was before the first key.
+    const moved = changes.filter(
+      (c) => c.type === "position" && c.position && c.dragging === false,
+    );
+    if (dragging.current || !moved.length) return;
+    if (!keyboardMove.current) {
+      history.current.push(positions());
+      future.current = [];
+    }
+    clearTimeout(keyboardMove.current);
+    keyboardMove.current = setTimeout(() => {
+      keyboardMove.current = undefined;
+      saveMoves.current();
+    }, 400);
+  }, []);
+  const dragging = useRef(false);
+  const keyboardMove = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const saveMoves = useRef(() => {});
+  saveMoves.current = () => {
+    save(positions());
+    setHistoryVersion((v) => v + 1);
+  };
+  useEffect(
+    () => () => {
+      if (!keyboardMove.current) return;
+      clearTimeout(keyboardMove.current);
+      saveMoves.current();
+    },
     [],
   );
   function persist(_: unknown, node: Node<CanvasData>) {
+    dragging.current = false;
     const next = { ...positions(), [node.id]: node.position };
     save(next);
     setHistoryVersion((v) => v + 1);
@@ -967,6 +998,7 @@ export function CanvasView({
           }}
           onNodesChange={changes}
           onNodeDragStart={() => {
+            dragging.current = true;
             history.current.push(positions());
             future.current = [];
           }}

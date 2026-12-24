@@ -806,6 +806,31 @@ kbd {
 }
 .error-banner > span {
   flex: 1;
+  min-width: 0;
+  max-height: 30vh;
+  overflow: auto;
+  /* Git and its hooks explain themselves over several lines. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notice-banner {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--text-secondary);
+}
+.form-error {
+  max-height: 30vh;
+  overflow: auto;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.core-waiting {
+  margin: 20px auto 0;
+  color: var(--text-secondary);
 }
 .error-banner button {
   display: flex;
@@ -1686,6 +1711,20 @@ kbd {
   color: var(--text-secondary);
   text-wrap: balance;
 }
+.launchpad-message {
+  width: 100%;
+  margin-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: start;
+}
+.launchpad-message span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
 .launchpad-options,
 .recent-list {
   width: 100%;
@@ -1849,7 +1888,7 @@ kbd {
 .tab-count {
   font-size: var(--text-small);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--text-primary);
   border-radius: 999px;
   padding: 0 6px;
 }
@@ -1963,6 +2002,12 @@ kbd {
   .directory-line button:hover:not(:disabled) {
     background: var(--ghost-hover);
   }
+}
+.files-launch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 .files-hint {
   padding: 2px var(--space-3) var(--space-1);
@@ -2796,7 +2841,8 @@ kbd {
   overscroll-behavior: contain;
   padding: var(--space-1) 6px 6px;
 }
-.palette-options button {
+.palette-option {
+  cursor: default;
   width: 100%;
   display: flex;
   align-items: center;
@@ -2807,16 +2853,16 @@ kbd {
   border-radius: var(--radius-sm);
   text-align: left;
 }
-.palette-options button > span:first-child {
+.palette-option > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.palette-options button.active {
+.palette-option.active {
   background: var(--accent-fill);
   color: var(--accent-on-fill);
 }
-.palette-options button.active .muted {
+.palette-option.active .muted {
   color: inherit;
 }
 .palette-options .muted {
@@ -3021,7 +3067,7 @@ kbd {
     width: 300px;
   }
 }
-@media (min-width: 901px) {
+@media (min-width: 901px), (min-width: 821px) and (pointer: fine) {
   .app-shell.sidebar-collapsed {
     --sidebar-width: 0px;
   }
@@ -3032,7 +3078,7 @@ kbd {
 }
 
 /* Phones and narrow windows */
-@media (max-width: 900px) {
+@media (max-width: 820px), (max-width: 900px) and (pointer: coarse) {
   .app-shell {
     --sidebar-width: 0px;
     display: block;
@@ -3432,7 +3478,7 @@ kbd {
 .terminal-voice-bar.compact .terminal-voice-shortcut {
   display: none;
 }
-@media (max-width: 900px) {
+@media (max-width: 820px), (max-width: 900px) and (pointer: coarse) {
   .terminal-voice-bar {
     flex-wrap: nowrap;
   }
@@ -4332,12 +4378,11 @@ input[type="checkbox"][role="switch"]:focus-visible {
 
 .board-drag-handle {
   cursor: grab;
-  float: right;
-  font-size: var(--text-small);
-  padding: 4px 6px;
-  color: var(--text-2);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 8px;
+  display: flex;
+  color: var(--text-3);
 }
 
 .handoff-draft {
@@ -4424,7 +4469,7 @@ input[type="checkbox"][role="switch"]:focus-visible {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
   gap: 8px;
 }
 .first-run li {
@@ -4568,11 +4613,105 @@ input[type="checkbox"][role="switch"]:focus-visible {
 /* Narrow layout inside the Mac window (reached by zooming in): the sidebar
    becomes a drawer over content, where the window's vibrancy cannot show,
    so it needs an opaque fill; and the toolbar clears the traffic lights. */
-@media (max-width: 900px) {
+@media (max-width: 820px), (max-width: 900px) and (pointer: coarse) {
   :root[data-chrome="mac-inset"] .sidebar {
     background: var(--bg-sidebar);
   }
   :root[data-chrome="mac-inset"] .topbar {
     padding-inline-start: 84px;
+  }
+}
+
+/* The smallest desktop windows keep the desktop layout with tighter panels. */
+@media (min-width: 821px) and (max-width: 1000px) and (pointer: fine) {
+  .app-shell {
+    --sidebar-width: 208px;
+  }
+  .workspace-body.with-files {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+  .panel-tabs {
+    gap: 0;
+    padding: 0 var(--space-1);
+  }
+  .panel-tabs button {
+    padding-inline: 6px;
+  }
+  /* The toolbar's own toggle is always visible here. */
+  .panel-tabs .panel-collapse {
+    display: none;
+  }
+}
+.connection,
+.board-card footer > span {
+  white-space: nowrap;
+}
+.board-card {
+  position: relative;
+}
+.board-card .card-title {
+  padding-inline-end: 18px;
+}
+/* A narrow desktop window has a real keyboard. */
+@media (pointer: fine) {
+  .terminal-keys {
+    display: none;
+  }
+}
+/* Fingers: Apple's 44-point minimum for everything that is tapped. */
+@media (pointer: coarse) {
+  :is(
+      .button,
+      .secondary,
+      .icon-button,
+      .link-button,
+      .group-toggle,
+      .session-tab,
+      .tree-entry,
+      .board-add,
+      .worktree-actions button,
+      .panel-tabs button,
+      .board-mode button,
+      .file-row button,
+      .directory-line button,
+      .target-crumbs button,
+      .places button,
+      .terminal-keys button,
+      .session-actions .button,
+      .lane-menu button,
+      .popover.menu button,
+      .canvas-menu button,
+      .board-card select,
+      .board-card .card-title,
+      .error-banner button,
+      .toast .button,
+      .command-button,
+      .new-split .primary,
+      .remote-bar button,
+      .session-more summary,
+      .canvas-actions button
+    ) {
+    min-height: 44px;
+  }
+  .new-split .new-caret {
+    width: 44px;
+  }
+  :is(
+      .icon-button,
+      .directory-line button,
+      .file-row button,
+      .session-actions .button,
+      .error-banner button,
+      .new-split .primary
+    ) {
+    min-width: 44px;
+    justify-content: center;
+  }
+  .error-banner button {
+    align-items: center;
+  }
+  .react-flow__controls-button {
+    width: 44px;
+    height: 44px;
   }
 }

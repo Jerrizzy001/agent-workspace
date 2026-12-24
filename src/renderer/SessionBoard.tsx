@@ -32,6 +32,7 @@ import {
   sessionLocation,
   sessionState,
 } from "./sessions";
+import { useMenu } from "./menu";
 import { ProviderGlyph, StatusBadge } from "./ui";
 
 /** Ended cards beyond this many per lane wait behind "Show more". */
@@ -340,6 +341,8 @@ function Lane({
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(name);
   const [menu, setMenu] = useState<"start" | "lane" | null>(null);
+  const menuPanel = useRef<HTMLDivElement>(null);
+  useMenu(menuPanel, !!menu, () => setMenu(null));
   const startRename = () => {
     setMenu(null);
     setDraft(name);
@@ -369,12 +372,6 @@ function Lane({
           e.dataTransfer.getData(DRAG_TYPE) ||
             e.dataTransfer.getData("text/plain"),
         );
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && menu) {
-          e.stopPropagation();
-          setMenu(null);
-        }
       }}
     >
       <header className="lane-head">
@@ -413,6 +410,7 @@ function Lane({
         <button
           className="icon-button"
           aria-label={`Start a session in ${name}`}
+          aria-haspopup="menu"
           aria-expanded={menu === "start"}
           title="Start Claude, Codex or a shell in this lane"
           disabled={launchDisabled}
@@ -423,6 +421,7 @@ function Lane({
         <button
           className="icon-button"
           aria-label={`Lane actions for ${name}`}
+          aria-haspopup="menu"
           aria-expanded={menu === "lane"}
           onClick={() => setMenu((m) => (m === "lane" ? null : "lane"))}
         >
@@ -430,7 +429,12 @@ function Lane({
         </button>
       </header>
       {menu === "start" ? (
-        <div className="lane-menu" role="menu" aria-label={`Start in ${name}`}>
+        <div
+          ref={menuPanel}
+          className="lane-menu"
+          role="menu"
+          aria-label={`Start in ${name}`}
+        >
           {providers.map((provider) => {
             const cap = capability(capabilities, provider);
             return (
@@ -453,6 +457,7 @@ function Lane({
       ) : null}
       {menu === "lane" ? (
         <div
+          ref={menuPanel}
           className="lane-menu"
           role="menu"
           aria-label={`Actions for ${name}`}
@@ -508,7 +513,8 @@ function SessionCard({
   onRestart: () => void;
 }) {
   const [moving, setMoving] = useState(false);
-  const moveButton = useRef<HTMLButtonElement>(null);
+  const movePanel = useRef<HTMLDivElement>(null);
+  useMenu(movePanel, moving, () => setMoving(false));
   const state = sessionState(s);
   const ended = s.status === "exited";
   const location = sessionLocation(s, project);
@@ -521,13 +527,6 @@ function SessionCard({
         e.dataTransfer.setData(DRAG_TYPE, s.id);
         e.dataTransfer.setData("text/plain", s.id);
         e.dataTransfer.effectAllowed = "move";
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && moving) {
-          e.stopPropagation();
-          setMoving(false);
-          moveButton.current?.focus();
-        }
       }}
     >
       <button
@@ -562,8 +561,8 @@ function SessionCard({
           </>
         ) : null}
         <button
-          ref={moveButton}
           className="button ghost small move-button"
+          aria-haspopup="menu"
           aria-expanded={moving}
           aria-label={`Move to… (${title})`}
           onClick={() => setMoving((m) => !m)}
@@ -574,6 +573,7 @@ function SessionCard({
       </footer>
       {moving ? (
         <div
+          ref={movePanel}
           className="lane-menu move-menu"
           role="menu"
           aria-label="Move to lane"
